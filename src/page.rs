@@ -71,6 +71,9 @@ pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, pag
     let scale = ui.canvas.scale();
     let lines = document.area.lay_out(ui.text, &look, place, scale);
     document.area.draw(ui.text, ui.canvas, &look, place);
+    if let Some(caret) = document.area.caret_area(place) {
+        ui.type_at(id, caret, text_style, style.palette.view);
+    }
     if page.has_line_numbers {
         let height = ui.text.measure("0", number_style).height;
         ui.clipped(area.inset(PADDING), |ui| {

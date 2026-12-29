@@ -1,0 +1,184 @@
+//! Shows a document and turns pointer and keys into changes.
+
+use rlibadwaita::widgets::{Style, is_blink_on};
+use rtk::{
+    Align, Edit, Motion, Point, Rect, TextAreaLook, TextStyle,
+    window::{CursorIcon, Id, KeyPress, Keysym, Modifiers, Request, TextEvent, Ui},
+};
+
+use crate::document::Document;
+
+const SELECTION_OPACITY: f32 = 0.4;
+const PADDING: f32 = 12.0;
+const NUMBER_GAP: f32 = 14.0;
+const BAR_WIDTH: f32 = 8.0;
+const BAR_MARGIN: f32 = 3.0;
+const MIN_BAR_LENGTH: f32 = 36.0;
+const BAR_OPACITY: f32 = 0.35;
+const TEXT_AREA: &str = "text";
+
+/// What the user chose for all documents.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageLook {
+    pub font_size: f32,
+    pub wraps: bool,
+    pub has_line_numbers: bool,
+}
+
+pub fn text_style(style: &Style, font_size: f32) -> TextStyle {
+    TextStyle::new(font_size, style.palette.text).monospace()
+}
+
+/// Gives the text the keyboard.
+pub fn focus(ui: &mut Ui) {
+    ui.focus(Id::new(TEXT_AREA));
+}
+
+pub fn has_focus(ui: &Ui) -> bool {
+    ui.has_focus(Id::new(TEXT_AREA))
+}
+
+/// Draws a document and returns where the user asked for a menu.
+pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, page: PageLook) -> Option<Point> {
+    let id = Id::new(TEXT_AREA);
+    let has_focus = ui.has_focus(id);
+    while has_focus && let Some(event) = ui.take_text_event() {
+        match event {
+            TextEvent::Key(press) => press_key(ui, document, &press),
+            TextEvent::Pasted(text) => document.area.edit(ui.text, Edit::Insert(text)),
+        }
+    }
+    show_scroll_bar(ui, style, area, document);
+    let text_style = text_style(style, page.font_size);
+    let number_style = TextStyle {
+        color: style.palette.dim_text,
+        ..text_style.align(Align::End)
+    };
+    let mut place = area.inset(PADDING);
+    if page.has_line_numbers {
+        let widest = document.area.line_count().to_string();
+        let width = ui.text.measure(&widest, number_style).width + NUMBER_GAP;
+        (_, place) = place.split_left(width);
+    }
+    let menu_at = follow_pointer(ui, id, area, place, document);
+    let has_caret = ui.has_focus(id) && ui.input.has_focus && is_blink_on(ui);
+    let look = TextAreaLook {
+        style: text_style,
+        selection: style.palette.accent.with_opacity(SELECTION_OPACITY),
+        caret: has_caret.then_some(style.palette.text),
+        wraps: page.wraps,
+    };
+    let scale = ui.canvas.scale();
+    let lines = document.area.lay_out(ui.text, &look, place, scale);
+    document.area.draw(ui.text, ui.canvas, &look, place);
+    if page.has_line_numbers {
+        let height = ui.text.measure("0", number_style).height;
+        ui.clipped(area.inset(PADDING), |ui| {
+            for (number, top) in lines {
+                let row = Rect::new(area.x, place.y + top, place.x - NUMBER_GAP - area.x, height);
+                ui.text.draw(ui.canvas, &number.to_string(), row, number_style);
+            }
+        });
+    }
+    menu_at
+}
+
+fn follow_pointer(ui: &mut Ui, id: Id, area: Rect, place: Rect, document: &mut Document) -> Option<Point> {
+    let text = &mut document.area;
+    if let Some(step) = ui.take_scroll(area) {
+        text.scroll(ui.text, step.y);
+    }
+    let response = ui.sense(id, area);
+    if response.is_hovered {
+        ui.set_cursor(CursorIcon::Text);
+    }
+    let inside = |at: Point| Point::new(at.x - place.x, at.y - place.y);
+    if let Some((at, clicks)) = response.pressed {
+        ui.focus(id);
+        if ui.input.modifiers.is_shift {
+            text.drag(ui.text, inside(at));
+        } else {
+            text.click(ui.text, inside(at), clicks);
+        }
+    } else if let (true, Some(pointer)) = (response.is_held, ui.input.pointer) {
+        text.drag(ui.text, inside(pointer));
+    }
+    if response.menu_at.is_some() {
+        ui.focus(id);
+    }
+    response.menu_at
+}
+
+fn press_key(ui: &mut Ui, document: &mut Document, press: &KeyPress) {
+    let Modifiers { is_shift, is_ctrl, .. } = press.modifiers;
+    let motion = match press.key {
+        Keysym::Left if is_ctrl => Some(Motion::LeftWord),
+        Keysym::Right if is_ctrl => Some(Motion::RightWord),
+        Keysym::Home if is_ctrl => Some(Motion::BufferStart),
+        Keysym::End if is_ctrl => Some(Motion::BufferEnd),
+        Keysym::Left => Some(Motion::Left),
+        Keysym::Right => Some(Motion::Right),
+        Keysym::Up => Some(Motion::Up),
+        Keysym::Down => Some(Motion::Down),
+        Keysym::Home => Some(Motion::Home),
+        Keysym::End => Some(Motion::End),
+        Keysym::Page_Up => Some(Motion::PageUp),
+        Keysym::Page_Down => Some(Motion::PageDown),
+        _ => None,
+    };
+    if let Some(motion) = motion {
+        document.area.move_caret(ui.text, motion, is_shift);
+        return;
+    }
+    let edit = match press.key {
+        Keysym::Return | Keysym::KP_Enter => Edit::NewLine,
+        Keysym::BackSpace if is_ctrl => Edit::DeleteWordBefore,
+        Keysym::Delete if is_ctrl => Edit::DeleteWordAfter,
+        Keysym::BackSpace => Edit::DeleteBefore,
+        Keysym::Delete => Edit::DeleteAfter,
+        Keysym::ISO_Left_Tab => Edit::Unindent,
+        Keysym::Tab if document.area.selected_text().is_some() => Edit::Indent,
+        Keysym::Tab => Edit::Insert("\t".to_owned()),
+        _ => match press.typed() {
+            Some(text) => Edit::Insert(text.to_owned()),
+            None => return,
+        },
+    };
+    document.area.edit(ui.text, edit);
+}
+
+pub fn copy(ui: &mut Ui, document: &Document) {
+    if let Some(text) = document.area.selected_text() {
+        ui.request(Request::Copy(text));
+    }
+}
+
+pub fn cut(ui: &mut Ui, document: &mut Document) {
+    if document.area.selected_text().is_some() {
+        copy(ui, document);
+        document.area.edit(ui.text, Edit::DeleteBefore);
+    }
+}
+
+/// Draws where in the document the visible part is, and lets the pointer move it.
+fn show_scroll_bar(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document) {
+    let row_height = ui.text.measure("0", style.text()).height;
+    let visible = area.height / row_height;
+    let last = document.area.line_count() as f32 - 1.0;
+    if last < visible {
+        return;
+    }
+    let length = (area.height * visible / (last + visible)).max(MIN_BAR_LENGTH);
+    let travel = area.height - length;
+    let grip_width = BAR_WIDTH + BAR_MARGIN * 2.0;
+    let grip = Rect::new(area.right() - grip_width, area.y, grip_width, area.height);
+    let response = ui.sense(Id::new("text-bar"), grip);
+    if let (true, Some(pointer)) = (response.is_held, ui.input.pointer) {
+        let share = (pointer.y - area.y - length / 2.0) / travel;
+        document.area.show_line((share.clamp(0.0, 1.0) * last) as usize);
+    }
+    let top = area.y + document.area.first_line() as f32 / last * travel;
+    let bar = Rect::new(grip.x + BAR_MARGIN, top, BAR_WIDTH, length);
+    let color = style.palette.text.with_opacity(BAR_OPACITY);
+    ui.canvas.fill_rounded(bar, BAR_WIDTH / 2.0, color);
+}

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Text Editor
+Comment=Write and change text files
+Exec=rnome-text-editor %F
+TryExec=rnome-text-editor
+Icon=org.gnome.TextEditor
+Type=Application
+Categories=Utility;TextEditor;
+MimeType=text/plain;application/x-zerosize;
+Keywords=write;notepad;plain;
+StartupNotify=true

@@ -8,7 +8,7 @@ use rlibadwaita::widgets::{
 };
 use rtk::{
     Color, Point, Rect,
-    window::{App, Id, Keysym, Modifiers, Request, Ui, Waker},
+    window::{App, Copied, DropKind, Id, Keysym, Modifiers, Request, Ui, Waker},
 };
 
 use crate::{
@@ -309,6 +309,11 @@ impl Editor {
         self.follow_shortcuts(ui, style);
         if self.documents.is_empty() {
             return;
+        }
+        if let Some(Copied::Files(dropped)) = ui.drop_area(ui.area, &[DropKind::Files]).dropped {
+            for path in &dropped.files {
+                self.open(ui, style, path);
+            }
         }
         let mut rest = self.header(ui, style);
         if self.documents.len() > 1 {

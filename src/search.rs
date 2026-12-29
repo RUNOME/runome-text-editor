@@ -1,6 +1,6 @@
 //! The bar that finds and replaces text.
 
-use rlibadwaita::widgets::{ButtonKind, FieldEvent, Style, TextField, button, symbol_button};
+use rlibadwaita::widgets::{ButtonKind, FieldEvent, FindEvent, FindField, Style, TextField, button};
 use rtk::{
     Edit, Rect,
     window::{Id, Ui},
@@ -8,8 +8,6 @@ use rtk::{
 
 use crate::{document::Document, page};
 
-const HEIGHT: f32 = 46.0;
-const PADDING: f32 = 6.0;
 const FIELD_WIDTH: f32 = 220.0;
 const WIDE_BUTTON: f32 = 84.0;
 
@@ -17,9 +15,8 @@ const WIDE_BUTTON: f32 = 84.0;
 pub struct SearchBar {
     is_open: bool,
     can_replace: bool,
-    wanted: TextField,
+    wanted: FindField,
     replacement: TextField,
-    is_missing: bool,
 }
 
 impl SearchBar {
@@ -27,16 +24,12 @@ impl SearchBar {
     pub fn open(&mut self, ui: &mut Ui, document: &Document, can_replace: bool) {
         self.is_open = true;
         self.can_replace = can_replace;
-        self.is_missing = false;
-        let selected = document.area.selected_text().filter(|text| !text.contains('\n'));
-        let text = selected.unwrap_or_else(|| self.wanted.text().to_owned());
-        self.wanted.set_text(text);
-        ui.focus(Id::new("find"));
+        self.wanted.open(ui, document.area.selected_text());
     }
 
     pub fn find(&mut self, document: &mut Document, is_backward: bool) {
         let wanted = self.wanted.text();
-        self.is_missing = !wanted.is_empty() && !document.area.find(wanted, is_backward);
+        self.wanted.is_missing = !wanted.is_empty() && !document.area.find(wanted, is_backward);
     }
 
     fn close(&mut self, ui: &mut Ui) {
@@ -65,43 +58,27 @@ impl SearchBar {
         if !self.is_open {
             return area;
         }
-        let (bar, rest) = area.split_top(HEIGHT);
-        let mut left = bar.inset(PADDING);
-        let mut place = |width: f32| {
-            let (place, rest) = left.split_left(width);
-            (_, left) = rest.split_left(PADDING);
-            place
-        };
-        match self.wanted.show(ui, style, Id::new("find"), place(FIELD_WIDTH), "Find") {
-            Some(FieldEvent::Submitted) => self.find(document, ui.input.modifiers.is_shift),
-            Some(FieldEvent::Dismissed) => self.close(ui),
-            Some(FieldEvent::Changed) => self.is_missing = false,
-            None => {}
-        }
-        for (symbol, is_backward) in [("go-up-symbolic", true), ("go-down-symbolic", false)] {
-            let id = Id::new(("find", is_backward));
-            if symbol_button(ui, style, id, place(bar.height - PADDING * 2.0), symbol, false).is_clicked {
-                self.find(document, is_backward);
-            }
+        let (mut left, rest) = FindField::bar(area);
+        match self.wanted.show(ui, style, &mut left) {
+            Some(FindEvent::Find { is_backward }) => self.find(document, is_backward),
+            Some(FindEvent::Dismissed) => self.close(ui),
+            Some(FindEvent::Changed) | None => {}
         }
         if self.can_replace {
             let field = Id::new("replacement");
-            match self
-                .replacement
-                .show(ui, style, field, place(FIELD_WIDTH), "Replace with")
-            {
+            let place = FindField::place(&mut left, FIELD_WIDTH);
+            match self.replacement.show(ui, style, field, place, "Replace with") {
                 Some(FieldEvent::Submitted) => self.replace(ui, document),
                 Some(FieldEvent::Dismissed) => self.close(ui),
                 Some(FieldEvent::Changed) | None => {}
             }
             let kind = ButtonKind::Normal;
-            if button(ui, style, Id::new("replace"), place(WIDE_BUTTON), "Replace", kind).is_clicked {
+            let place = FindField::place(&mut left, WIDE_BUTTON);
+            if button(ui, style, Id::new("replace"), place, "Replace", kind).is_clicked {
                 self.replace(ui, document);
             }
         }
-        if self.is_missing {
-            ui.text.draw(ui.canvas, "Not found", left, style.small());
-        }
+        self.wanted.show_result(ui, style, left);
         rest
     }
 }

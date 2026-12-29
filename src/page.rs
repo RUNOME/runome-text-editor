@@ -103,6 +103,16 @@ fn follow_pointer(ui: &mut Ui, id: Id, area: Rect, place: Rect, document: &mut D
     } else if let (true, Some(pointer)) = (response.is_held, ui.input.pointer) {
         text.drag(ui.text, inside(pointer));
     }
+    if let Some(at) = response.middle_at {
+        ui.focus(id);
+        text.click(ui.text, inside(at), 1);
+        ui.request(Request::PasteMarked);
+    }
+    if response.is_released
+        && let Some(marked) = text.selected_text()
+    {
+        ui.request(Request::OfferMarked(marked));
+    }
     if response.menu_at.is_some() {
         ui.focus(id);
     }

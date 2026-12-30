@@ -51,6 +51,7 @@ enum Action {
     ZoomOut,
     ZoomReset,
     LineNumbers,
+    SyntaxColors,
     WrapLines,
 }
 
@@ -137,6 +138,7 @@ impl Editor {
                 font_size: FONT_SIZE,
                 wraps: true,
                 has_line_numbers: false,
+                has_syntax_colors: true,
             },
             zoom: 1.0,
             menu: Menu::default(),
@@ -266,6 +268,7 @@ impl Editor {
             Action::ZoomIn => self.zoom = (self.zoom * ZOOM_STEP).min(MAX_ZOOM),
             Action::ZoomOut => self.zoom = (self.zoom / ZOOM_STEP).max(MIN_ZOOM),
             Action::ZoomReset => self.zoom = 1.0,
+            Action::SyntaxColors => self.look.has_syntax_colors = !self.look.has_syntax_colors,
             Action::LineNumbers => self.look.has_line_numbers = !self.look.has_line_numbers,
             Action::WrapLines => self.look.wraps = !self.look.wraps,
         }
@@ -352,6 +355,11 @@ impl Editor {
         } else {
             "Show Line Numbers"
         };
+        let colors = if self.look.has_syntax_colors {
+            "Hide Syntax Colors"
+        } else {
+            "Show Syntax Colors"
+        };
         let wrapping = if self.look.wraps {
             "Do Not Wrap Lines"
         } else {
@@ -366,6 +374,7 @@ impl Editor {
                 MenuItem::new("Find and Replace…", "Ctrl+H", Action::Replace),
                 MenuItem::Line,
                 MenuItem::new(numbers, "", Action::LineNumbers),
+                MenuItem::new(colors, "", Action::SyntaxColors),
                 MenuItem::new(wrapping, "", Action::WrapLines),
                 MenuItem::new("Zoom In", "Ctrl+=", Action::ZoomIn),
                 MenuItem::new("Zoom Out", "Ctrl+-", Action::ZoomOut),

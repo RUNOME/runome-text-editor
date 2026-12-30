@@ -7,7 +7,10 @@ use std::{
     time::SystemTime,
 };
 
+use rlibadwaita::ColorScheme;
 use rtk::{TextArea, TextEngine, TextStyle};
+
+use crate::highlight::{Highlighter, Language};
 
 /// Larger files would take too long to lay out.
 const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
@@ -22,6 +25,8 @@ struct Origin {
 pub struct Document {
     pub area: TextArea,
     origin: Option<Origin>,
+    /// Nothing until the text got its colors.
+    coloring: Option<Coloring>,
 }
 
 /// Returns when a file changed last, or nothing if there is no such file.
@@ -85,11 +90,52 @@ fn write_text(path: &Path, text: &str) -> io::Result<()> {
     }
 }
 
+/// The state in which a document got its colors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Coloring {
+    revision: u64,
+    scheme: ColorScheme,
+    has_colors: bool,
+    language: Option<&'static Language>,
+}
+
 impl Document {
+    /// Colors the text again if it or anything else that matters for the colors changed.
+    pub fn update_colors(&mut self, engine: &TextEngine, scheme: ColorScheme, has_colors: bool) {
+        /// Larger files would make typing slow.
+        const MOST_LINES: usize = 50_000;
+        let known = self.coloring.map(|coloring| coloring.revision);
+        if known == Some(self.area.revision())
+            && self
+                .coloring
+                .is_some_and(|coloring| (coloring.scheme, coloring.has_colors) == (scheme, has_colors))
+        {
+            return;
+        }
+        let may_color = has_colors && self.area.line_count() <= MOST_LINES;
+        let language = Language::of_file(self.path(), &self.area.first_text()).filter(|_| may_color);
+        let mut highlighter = language.map(Highlighter::new);
+        let had_language = self.coloring.is_some_and(|coloring| coloring.language.is_some());
+        if highlighter.is_some() || had_language {
+            self.area.color_lines(engine, |line| {
+                let parts = highlighter.as_mut().map(|highlighter| highlighter.next_line(line));
+                let parts = parts.into_iter().flatten();
+                parts.map(|(range, part)| (range, part.color(scheme))).collect()
+            });
+        }
+        self.coloring = Some(Coloring {
+            revision: self.area.revision(),
+            scheme,
+            has_colors,
+            language,
+        });
+    }
+
     pub fn new(engine: &mut TextEngine, style: TextStyle) -> Self {
         Self {
             area: TextArea::new(engine, "", style),
             origin: None,
+            coloring: None,
         }
     }
 
@@ -102,6 +148,7 @@ impl Document {
                 path: path.to_owned(),
                 changed_at,
             }),
+            coloring: None,
         })
     }
 
@@ -130,6 +177,8 @@ impl Document {
         let changed_at = change_time(&path);
         self.origin = Some(Origin { path, changed_at });
         self.area.set_saved();
+        // Another name can mean another language.
+        self.coloring = None;
         Ok(())
     }
 }

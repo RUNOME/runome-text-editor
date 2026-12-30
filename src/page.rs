@@ -23,6 +23,7 @@ pub struct PageLook {
     pub font_size: f32,
     pub wraps: bool,
     pub has_line_numbers: bool,
+    pub has_syntax_colors: bool,
 }
 
 pub fn text_style(style: &Style, font_size: f32) -> TextStyle {
@@ -68,6 +69,7 @@ pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, pag
         caret: has_caret.then_some(style.palette.text),
         wraps: page.wraps,
     };
+    document.update_colors(ui.text, style.scheme, page.has_syntax_colors);
     let scale = ui.canvas.scale();
     let lines = document.area.lay_out(ui.text, &look, place, scale);
     document.area.draw(ui.text, ui.canvas, &look, place);

@@ -147,7 +147,7 @@ mod tests {
 
     impl TestFolder {
         fn new(name: &str) -> Self {
-            let folder = env::temp_dir().join(format!("rnome-editor-{name}-{}", std::process::id()));
+            let folder = env::temp_dir().join(format!("runome-editor-{name}-{}", std::process::id()));
             fs::create_dir_all(&folder).expect("the folder is writable");
             Self(folder)
         }

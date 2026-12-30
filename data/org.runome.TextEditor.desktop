@@ -1,9 +1,9 @@
 [Desktop Entry]
 Name=Text Editor
 Comment=Write and change text files
-Exec=rnome-text-editor %F
-TryExec=rnome-text-editor
-Icon=org.rnome.TextEditor
+Exec=runome-text-editor %F
+TryExec=runome-text-editor
+Icon=org.runome.TextEditor
 Type=Application
 Categories=Utility;TextEditor;
 MimeType=text/plain;application/x-zerosize;

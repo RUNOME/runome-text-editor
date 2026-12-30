@@ -1,7 +1,7 @@
 [package]
-name = "rnome-text-editor"
+name = "runome-text-editor"
 version = "0.1.0"
-description = "The text editor of the RNOME desktop"
+description = "The text editor of the RUNOME desktop"
 edition = "2024"
 rust-version = "1.100"
 publish = false

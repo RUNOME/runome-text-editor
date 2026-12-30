@@ -887,16 +887,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rnome-text-editor"
-version = "0.1.0"
-dependencies = [
- "rlibadwaita",
- "rtk",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "roxmltree"
 version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -916,6 +906,16 @@ dependencies = [
  "smithay-client-toolkit",
  "tracing",
  "unicode-width",
+]
+
+[[package]]
+name = "runome-text-editor"
+version = "0.1.0"
+dependencies = [
+ "rlibadwaita",
+ "rtk",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

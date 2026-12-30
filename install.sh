@@ -1,14 +1,14 @@
 #!/bin/sh
-# Installs or removes rnome-text-editor after it was built with "cargo build --release".
+# Installs or removes runome-text-editor after it was built with "cargo build --release".
 set -eu
 cd "$(dirname "$0")"
 built=${CARGO_TARGET_DIR:-target}/release
 # Packages set DESTDIR to collect the files in a folder.
 root=${DESTDIR:-}
 files="\
-755 $built/rnome-text-editor /usr/bin/rnome-text-editor
-644 data/org.rnome.TextEditor.desktop /usr/share/applications/org.rnome.TextEditor.desktop
-644 data/org.rnome.TextEditor.svg /usr/share/icons/hicolor/scalable/apps/org.rnome.TextEditor.svg"
+755 $built/runome-text-editor /usr/bin/runome-text-editor
+644 data/org.runome.TextEditor.desktop /usr/share/applications/org.runome.TextEditor.desktop
+644 data/org.runome.TextEditor.svg /usr/share/icons/hicolor/scalable/apps/org.runome.TextEditor.svg"
 
 case ${1:-install} in
 install)

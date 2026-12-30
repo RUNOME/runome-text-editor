@@ -1,4 +1,4 @@
-//! The text editor of the RNOME desktop.
+//! The text editor of the RUNOME desktop.
 
 mod app;
 mod document;
@@ -22,7 +22,7 @@ use tracing_subscriber::EnvFilter;
 use crate::app::Editor;
 
 fn main() -> ExitCode {
-    let filter = EnvFilter::try_from_env("RNOME_LOG").unwrap_or_else(|_| EnvFilter::new("warn"));
+    let filter = EnvFilter::try_from_env("RUNOME_LOG").unwrap_or_else(|_| EnvFilter::new("warn"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
@@ -33,7 +33,7 @@ fn main() -> ExitCode {
         .map(|file| path::absolute(&file).unwrap_or_else(|_| PathBuf::from(file)))
         .collect();
     let options = WindowOptions {
-        app_id: "org.rnome.TextEditor",
+        app_id: "org.runome.TextEditor",
         size: Size::new(760.0, 620.0),
         min_size: Size::new(360.0, 240.0),
     };

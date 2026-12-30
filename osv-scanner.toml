@@ -1,0 +1,9 @@
+[[PackageOverrides]]
+name = "rtk"
+ecosystem = "crates.io"
+ignore = true
+reason = "The toolkit of RUNOME shares its name with an unrelated program."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+reason = "The font library cosmic-text still needs ttf-parser, which has no newer version."

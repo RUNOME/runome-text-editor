@@ -1,6 +1,7 @@
 //! The text editor of the RUNOME desktop.
 
 mod app;
+mod choices;
 mod document;
 mod highlight;
 mod page;

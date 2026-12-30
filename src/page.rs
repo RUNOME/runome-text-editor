@@ -6,7 +6,7 @@ use rtk::{
     window::{Copied, CursorIcon, DropKind, Id, KeyPress, Keysym, Modifiers, Request, TextEvent, Ui},
 };
 
-use crate::document::Document;
+use crate::{choices::Choices, document::Document};
 
 const SELECTION_OPACITY: f32 = 0.4;
 const PADDING: f32 = 12.0;
@@ -17,13 +17,11 @@ const MIN_BAR_LENGTH: f32 = 36.0;
 const BAR_OPACITY: f32 = 0.35;
 const TEXT_AREA: &str = "text";
 
-/// What the user chose for all documents.
+/// How all documents are shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageLook {
     pub font_size: f32,
-    pub wraps: bool,
-    pub has_line_numbers: bool,
-    pub has_syntax_colors: bool,
+    pub choices: Choices,
 }
 
 pub fn text_style(style: &Style, font_size: f32) -> TextStyle {
@@ -56,7 +54,7 @@ pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, pag
         ..text_style.align(Align::End)
     };
     let mut place = area.inset(PADDING);
-    if page.has_line_numbers {
+    if page.choices.has_line_numbers {
         let widest = document.area.line_count().to_string();
         let width = ui.text.measure(&widest, number_style).width + NUMBER_GAP;
         (_, place) = place.split_left(width);
@@ -67,16 +65,16 @@ pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, pag
         style: text_style,
         selection: style.palette.accent.with_opacity(SELECTION_OPACITY),
         caret: has_caret.then_some(style.palette.text),
-        wraps: page.wraps,
+        wraps: page.choices.wraps,
     };
-    document.update_colors(ui.text, style.scheme, page.has_syntax_colors);
+    document.update_colors(ui.text, style.scheme, page.choices.has_syntax_colors);
     let scale = ui.canvas.scale();
     let lines = document.area.lay_out(ui.text, &look, place, scale);
     document.area.draw(ui.text, ui.canvas, &look, place);
     if let Some(caret) = document.area.caret_area(place) {
         ui.type_at(id, caret, text_style, style.palette.view);
     }
-    if page.has_line_numbers {
+    if page.choices.has_line_numbers {
         let height = ui.text.measure("0", number_style).height;
         ui.clipped(area.inset(PADDING), |ui| {
             for (number, top) in lines {

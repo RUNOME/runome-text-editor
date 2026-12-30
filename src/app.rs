@@ -12,6 +12,7 @@ use rtk::{
 };
 
 use crate::{
+    choices::Choices,
     document::Document,
     page::{self, PageLook},
     search::SearchBar,
@@ -136,9 +137,7 @@ impl Editor {
             to_open: files,
             look: PageLook {
                 font_size: FONT_SIZE,
-                wraps: true,
-                has_line_numbers: false,
-                has_syntax_colors: true,
+                choices: Choices::load(),
             },
             zoom: 1.0,
             menu: Menu::default(),
@@ -242,6 +241,11 @@ impl Editor {
         }
     }
 
+    fn choose(&mut self, change: impl FnOnce(&mut Choices)) {
+        change(&mut self.look.choices);
+        self.look.choices.save();
+    }
+
     fn act(&mut self, action: Action, ui: &mut Ui, style: &Style) {
         let count = self.documents.len();
         let document = &mut self.documents[self.selected];
@@ -268,9 +272,9 @@ impl Editor {
             Action::ZoomIn => self.zoom = (self.zoom * ZOOM_STEP).min(MAX_ZOOM),
             Action::ZoomOut => self.zoom = (self.zoom / ZOOM_STEP).max(MIN_ZOOM),
             Action::ZoomReset => self.zoom = 1.0,
-            Action::SyntaxColors => self.look.has_syntax_colors = !self.look.has_syntax_colors,
-            Action::LineNumbers => self.look.has_line_numbers = !self.look.has_line_numbers,
-            Action::WrapLines => self.look.wraps = !self.look.wraps,
+            Action::SyntaxColors => self.choose(|choices| choices.has_syntax_colors = !choices.has_syntax_colors),
+            Action::LineNumbers => self.choose(|choices| choices.has_line_numbers = !choices.has_line_numbers),
+            Action::WrapLines => self.choose(|choices| choices.wraps = !choices.wraps),
         }
         ui.refresh();
     }
@@ -350,17 +354,17 @@ impl Editor {
             return;
         };
         let has_selection = self.documents[self.selected].area.selected_text().is_some();
-        let numbers = if self.look.has_line_numbers {
+        let numbers = if self.look.choices.has_line_numbers {
             "Hide Line Numbers"
         } else {
             "Show Line Numbers"
         };
-        let colors = if self.look.has_syntax_colors {
+        let colors = if self.look.choices.has_syntax_colors {
             "Hide Syntax Colors"
         } else {
             "Show Syntax Colors"
         };
-        let wrapping = if self.look.wraps {
+        let wrapping = if self.look.choices.wraps {
             "Do Not Wrap Lines"
         } else {
             "Wrap Lines"

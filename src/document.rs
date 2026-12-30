@@ -22,8 +22,21 @@ struct Origin {
     changed_at: Option<SystemTime>,
 }
 
+/// What the user does with the selected text under the pointer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Grip {
+    #[default]
+    None,
+    /// The button is down and may be released without a move.
+    Held,
+    /// The text left with the pointer and moves if it is dropped in the same document.
+    Dragged,
+}
+
 pub struct Document {
     pub area: TextArea,
+    /// Selected text that the user holds with the pointer.
+    pub grip: Grip,
     origin: Option<Origin>,
     /// Nothing until the text got its colors.
     coloring: Option<Coloring>,
@@ -134,6 +147,7 @@ impl Document {
     pub fn new(engine: &mut TextEngine, style: TextStyle) -> Self {
         Self {
             area: TextArea::new(engine, "", style),
+            grip: Grip::None,
             origin: None,
             coloring: None,
         }
@@ -144,6 +158,7 @@ impl Document {
         let text = read_text(path)?;
         Ok(Self {
             area: TextArea::new(engine, &text, style),
+            grip: Grip::None,
             origin: Some(Origin {
                 path: path.to_owned(),
                 changed_at,

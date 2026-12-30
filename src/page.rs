@@ -1,12 +1,15 @@
 //! Shows a document and turns pointer and keys into changes.
 
-use rlibadwaita::widgets::{Style, is_blink_on};
+use rlibadwaita::widgets::{Style, dragged_text, is_blink_on};
 use rtk::{
     Align, Edit, Motion, Point, Rect, TextAreaLook, TextStyle,
     window::{Copied, CursorIcon, DropKind, Id, KeyPress, Keysym, Modifiers, Request, TextEvent, Ui},
 };
 
-use crate::{choices::Choices, document::Document};
+use crate::{
+    choices::Choices,
+    document::{Document, Grip},
+};
 
 const SELECTION_OPACITY: f32 = 0.4;
 const PADDING: f32 = 12.0;
@@ -59,7 +62,7 @@ pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, pag
         let width = ui.text.measure(&widest, number_style).width + NUMBER_GAP;
         (_, place) = place.split_left(width);
     }
-    let menu_at = follow_pointer(ui, id, area, place, document);
+    let menu_at = follow_pointer(ui, style, (id, area), place, document);
     let has_caret = ui.has_focus(id) && ui.input.has_focus && is_blink_on(ui);
     let look = TextAreaLook {
         style: text_style,
@@ -86,7 +89,14 @@ pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, pag
     menu_at
 }
 
-fn follow_pointer(ui: &mut Ui, id: Id, area: Rect, place: Rect, document: &mut Document) -> Option<Point> {
+fn follow_pointer(
+    ui: &mut Ui,
+    style: &Style,
+    (id, area): (Id, Rect),
+    place: Rect,
+    document: &mut Document,
+) -> Option<Point> {
+    let grip = &mut document.grip;
     let text = &mut document.area;
     if let Some(step) = ui.take_scroll(area) {
         text.scroll(ui.text, step.y);
@@ -98,10 +108,23 @@ fn follow_pointer(ui: &mut Ui, id: Id, area: Rect, place: Rect, document: &mut D
     let inside = |at: Point| Point::new(at.x - place.x, at.y - place.y);
     if let Some((at, clicks)) = response.pressed {
         ui.focus(id);
+        *grip = Grip::None;
         if ui.input.modifiers.is_shift {
             text.drag(ui.text, inside(at));
+        } else if clicks == 1 && text.is_on_selection(inside(at)) {
+            *grip = Grip::Held;
         } else {
             text.click(ui.text, inside(at), clicks);
+        }
+    } else if *grip == Grip::Held {
+        if let Some(selected) = text.selected_text().filter(|_| response.is_dragged) {
+            *grip = Grip::Dragged;
+            let dragged = dragged_text(ui, style, selected);
+            ui.request(Request::Drag(dragged));
+        } else if let (true, Some(pointer)) = (response.is_released, ui.input.pointer) {
+            *grip = Grip::None;
+            text.click(ui.text, inside(pointer), 1);
+            ui.refresh();
         }
     } else if let (true, Some(pointer)) = (response.is_held, ui.input.pointer) {
         text.drag(ui.text, inside(pointer));
@@ -114,8 +137,14 @@ fn follow_pointer(ui: &mut Ui, id: Id, area: Rect, place: Rect, document: &mut D
     let drop = ui.drop_area(area, &[DropKind::Text]);
     if let (Some(at), Some(Copied::Text(dropped))) = (drop.at, drop.dropped) {
         ui.focus(id);
-        text.click(ui.text, inside(at), 1);
-        text.edit(ui.text, Edit::Insert(dropped));
+        let is_own = *grip == Grip::Dragged && text.selected_text().as_ref() == Some(&dropped);
+        if is_own && !ui.input.modifiers.is_ctrl {
+            text.move_selection(inside(at));
+        } else {
+            text.click(ui.text, inside(at), 1);
+            text.edit(ui.text, Edit::Insert(dropped));
+        }
+        *grip = Grip::None;
         ui.refresh();
     }
     if response.is_released

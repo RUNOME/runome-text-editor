@@ -3,6 +3,7 @@
 use rlibadwaita::widgets::{Style, dragged_text, is_blink_on};
 use rtk::{
     Align, Edit, Motion, Point, Rect, TextAreaLook, TextStyle,
+    reader::PartKind,
     window::{Copied, CursorIcon, DropKind, Id, KeyPress, Keysym, Modifiers, Request, TextEvent, Ui},
 };
 
@@ -61,6 +62,10 @@ pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, pag
         let widest = document.area.line_count().to_string();
         let width = ui.text.measure(&widest, number_style).width + NUMBER_GAP;
         (_, place) = place.split_left(width);
+    }
+    if ui.has_reader() {
+        let text = document.area.readable();
+        ui.describe(id, area, PartKind::Document(text), "Document");
     }
     let menu_at = follow_pointer(ui, style, (id, area), place, document);
     let has_caret = ui.has_focus(id) && ui.input.has_focus && is_blink_on(ui);

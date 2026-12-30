@@ -9,6 +9,7 @@ use rtk::{
 use crate::{document::Document, page};
 
 const FIELD_WIDTH: f32 = 220.0;
+const LINE_FIELD: &str = "line";
 const WIDE_BUTTON: f32 = 84.0;
 
 #[derive(Debug, Default)]
@@ -17,14 +18,43 @@ pub struct SearchBar {
     can_replace: bool,
     wanted: FindField,
     replacement: TextField,
+    /// The number of the line to go to, while it is typed.
+    line: Option<TextField>,
 }
 
 impl SearchBar {
     /// Opens the bar with the selected text in it.
     pub fn open(&mut self, ui: &mut Ui, document: &Document, can_replace: bool) {
         self.is_open = true;
+        self.line = None;
         self.can_replace = can_replace;
         self.wanted.open(ui, document.area.selected_text());
+    }
+
+    /// Opens the bar to type the number of a line.
+    pub fn open_line(&mut self, ui: &mut Ui) {
+        self.is_open = false;
+        self.line = Some(TextField::default());
+        ui.focus(Id::new(LINE_FIELD));
+    }
+
+    fn show_line(&mut self, ui: &mut Ui, style: &Style, area: Rect, document: &mut Document) -> Rect {
+        let Some(line) = &mut self.line else {
+            return area;
+        };
+        let (mut left, rest) = FindField::bar(area);
+        let place = FindField::place(&mut left, FIELD_WIDTH);
+        let event = line.show(ui, style, Id::new(LINE_FIELD), place, "Go to line");
+        if event == Some(FieldEvent::Submitted)
+            && let Ok(number) = line.text().trim().parse::<usize>()
+        {
+            document.area.go_to_line(number.saturating_sub(1));
+        }
+        if matches!(event, Some(FieldEvent::Submitted | FieldEvent::Dismissed)) {
+            self.line = None;
+            self.close(ui);
+        }
+        rest
     }
 
     pub fn find(&mut self, document: &mut Document, is_backward: bool) {
@@ -56,7 +86,7 @@ impl SearchBar {
     /// Draws the open bar at the top of an area and returns the rest.
     pub fn show(&mut self, ui: &mut Ui, style: &Style, area: Rect, document: &mut Document) -> Rect {
         if !self.is_open {
-            return area;
+            return self.show_line(ui, style, area, document);
         }
         let (mut left, rest) = FindField::bar(area);
         match self.wanted.show(ui, style, &mut left) {

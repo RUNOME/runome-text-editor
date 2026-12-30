@@ -39,6 +39,12 @@ enum Action {
     CloseTab,
     NextTab,
     PreviousTab,
+    MoveTabRight,
+    MoveTabLeft,
+    ReopenTab,
+    CloseWindow,
+    Fullscreen,
+    ShowMenu,
     Undo,
     Redo,
     Cut,
@@ -47,7 +53,9 @@ enum Action {
     SelectAll,
     Find,
     FindNext,
+    FindPrevious,
     Replace,
+    GoToLine,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -57,7 +65,7 @@ enum Action {
 }
 
 const CTRL: Modifiers = Modifiers::CTRL;
-const SHORTCUTS: [(Modifiers, Keysym, Action); 20] = [
+const SHORTCUTS: [(Modifiers, Keysym, Action); 30] = [
     (CTRL, Keysym::n, Action::New),
     (CTRL, Keysym::t, Action::New),
     (CTRL, Keysym::o, Action::Open),
@@ -66,6 +74,16 @@ const SHORTCUTS: [(Modifiers, Keysym, Action); 20] = [
     (CTRL, Keysym::w, Action::CloseTab),
     (CTRL, Keysym::Page_Down, Action::NextTab),
     (CTRL, Keysym::Page_Up, Action::PreviousTab),
+    (Modifiers::CTRL_SHIFT, Keysym::Page_Down, Action::MoveTabRight),
+    (Modifiers::CTRL_SHIFT, Keysym::Page_Up, Action::MoveTabLeft),
+    (Modifiers::CTRL_SHIFT, Keysym::t, Action::ReopenTab),
+    (Modifiers::CTRL_SHIFT, Keysym::w, Action::CloseWindow),
+    (Modifiers::NONE, Keysym::F11, Action::Fullscreen),
+    (Modifiers::NONE, Keysym::F10, Action::ShowMenu),
+    (Modifiers::CTRL_SHIFT, Keysym::g, Action::FindPrevious),
+    (Modifiers::SHIFT, Keysym::F3, Action::FindPrevious),
+    (CTRL, Keysym::i, Action::GoToLine),
+    (CTRL, Keysym::k, Action::Replace),
     (CTRL, Keysym::z, Action::Undo),
     (Modifiers::CTRL_SHIFT, Keysym::z, Action::Redo),
     (CTRL, Keysym::y, Action::Redo),
@@ -113,6 +131,8 @@ pub struct Editor {
     style: StyleWatch,
     documents: Vec<Document>,
     selected: usize,
+    /// The files of closed tabs, the last one at the end.
+    closed: Vec<PathBuf>,
     /// Files from the command line that are not open yet.
     to_open: Vec<PathBuf>,
     look: PageLook,
@@ -134,6 +154,7 @@ impl Editor {
             waker,
             documents: Vec::new(),
             selected: 0,
+            closed: Vec::new(),
             to_open: files,
             look: PageLook {
                 font_size: FONT_SIZE,
@@ -214,7 +235,8 @@ impl Editor {
     }
 
     fn close_selected(&mut self) {
-        self.documents.remove(self.selected);
+        let closed = self.documents.remove(self.selected);
+        self.closed.extend(closed.path().map(Path::to_owned));
         self.selected = self.selected.min(self.documents.len().saturating_sub(1));
         if self.is_closing {
             self.close_rest();
@@ -260,6 +282,18 @@ impl Editor {
             Action::CloseTab => self.try_close_tab(),
             Action::NextTab => self.selected = (self.selected + 1) % count,
             Action::PreviousTab => self.selected = (self.selected + count - 1) % count,
+            Action::MoveTabRight => self.move_tab((self.selected + 1).min(count - 1)),
+            Action::MoveTabLeft => self.move_tab(self.selected.saturating_sub(1)),
+            Action::ReopenTab => {
+                if let Some(path) = self.closed.pop() {
+                    self.open(ui, style, &path);
+                }
+            }
+            Action::CloseWindow => self.close_rest(),
+            Action::Fullscreen => ui.request(Request::ToggleFullscreen),
+            Action::ShowMenu => self
+                .menu
+                .open(MenuKind::Main, Point::new(ui.area.right(), HeaderBar::HEIGHT)),
             Action::Undo => document.area.undo(),
             Action::Redo => document.area.redo(),
             Action::Cut => page::cut(ui, document),
@@ -269,6 +303,8 @@ impl Editor {
             Action::Find => self.search.open(ui, document, false),
             Action::Replace => self.search.open(ui, document, true),
             Action::FindNext => self.search.find(document, false),
+            Action::FindPrevious => self.search.find(document, true),
+            Action::GoToLine => self.search.open_line(ui),
             Action::ZoomIn => self.zoom = (self.zoom * ZOOM_STEP).min(MAX_ZOOM),
             Action::ZoomOut => self.zoom = (self.zoom / ZOOM_STEP).max(MIN_ZOOM),
             Action::ZoomReset => self.zoom = 1.0,
@@ -302,7 +338,15 @@ impl Editor {
         rest
     }
 
+    fn move_tab(&mut self, place: usize) {
+        self.documents.swap(self.selected, place);
+        self.selected = place;
+    }
+
     fn follow_shortcuts(&mut self, ui: &mut Ui, style: &Style) {
+        if let Some(place) = ui.tab_shortcut().filter(|place| *place < self.documents.len()) {
+            self.selected = place;
+        }
         let has_text_focus = page::has_focus(ui);
         let shortcuts = TEXT_SHORTCUTS.iter().filter(|_| has_text_focus).chain(&SHORTCUTS);
         for (modifiers, key, action) in shortcuts {
@@ -376,6 +420,7 @@ impl Editor {
                 MenuItem::Line,
                 MenuItem::new("Find…", "Ctrl+F", Action::Find),
                 MenuItem::new("Find and Replace…", "Ctrl+H", Action::Replace),
+                MenuItem::new("Go to Line…", "Ctrl+I", Action::GoToLine),
                 MenuItem::Line,
                 MenuItem::new(numbers, "", Action::LineNumbers),
                 MenuItem::new(colors, "", Action::SyntaxColors),

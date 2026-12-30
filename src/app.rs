@@ -584,6 +584,8 @@ impl App for Editor {
 
     fn may_close(&mut self) -> bool {
         if self.asking.is_none() && self.picker.is_none() {
+            // An open menu would take the first click on the question.
+            self.menu.close();
             self.close_rest();
         }
         self.documents.is_empty()

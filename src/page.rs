@@ -3,7 +3,7 @@
 use rlibadwaita::widgets::{Style, is_blink_on};
 use rtk::{
     Align, Edit, Motion, Point, Rect, TextAreaLook, TextStyle,
-    window::{CursorIcon, Id, KeyPress, Keysym, Modifiers, Request, TextEvent, Ui},
+    window::{Copied, CursorIcon, DropKind, Id, KeyPress, Keysym, Modifiers, Request, TextEvent, Ui},
 };
 
 use crate::document::Document;
@@ -112,6 +112,13 @@ fn follow_pointer(ui: &mut Ui, id: Id, area: Rect, place: Rect, document: &mut D
         ui.focus(id);
         text.click(ui.text, inside(at), 1);
         ui.request(Request::PasteMarked);
+    }
+    let drop = ui.drop_area(area, &[DropKind::Text]);
+    if let (Some(at), Some(Copied::Text(dropped))) = (drop.at, drop.dropped) {
+        ui.focus(id);
+        text.click(ui.text, inside(at), 1);
+        text.edit(ui.text, Edit::Insert(dropped));
+        ui.refresh();
     }
     if response.is_released
         && let Some(marked) = text.selected_text()

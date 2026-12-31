@@ -13,7 +13,7 @@ use rtk::{
 };
 
 use crate::{
-    choices::{Choices, FONT_SIZES, INDENT_WIDTHS, MARGINS},
+    choices::{Choices, FONT_SIZES, INDENT_WIDTHS, LINE_HEIGHTS_TENTHS, MARGINS},
     highlight::{Highlighter, Language, Part},
     schemes::{TEXT_SCHEMES, TextColors, TextScheme},
     spelling::{self, Installed},
@@ -48,14 +48,19 @@ fn flip(page: &mut Page, title: &str, subtitle: &str, value: &mut bool) {
 
 /// Shows a number with buttons for one less and one more.
 fn count(page: &mut Page, title: &str, unit: &str, value: &mut u16, limits: &RangeInclusive<u16>) {
+    let text = format!("{value} {unit}");
+    step(page, title, &text, value, limits);
+}
+
+/// Shows a value as text with buttons for one step down and up.
+fn step(page: &mut Page, title: &str, text: &str, value: &mut u16, limits: &RangeInclusive<u16>) {
     const STEP_WIDTH: f32 = 40.0;
-    let step = |label| RowButton {
+    let button = |label| RowButton {
         label,
         kind: ButtonKind::Normal,
         width: STEP_WIDTH,
     };
-    let text = format!("{value} {unit}");
-    match page.buttons(title, row(title, &text), &[step("−"), step("+")]) {
+    match page.buttons(title, row(title, text), &[button("−"), button("+")]) {
         Some(0) => *value = (*value - 1).max(*limits.start()),
         Some(_) => *value = (*value + 1).min(*limits.end()),
         None => {}
@@ -72,9 +77,9 @@ fn show_example(page: &mut Page, colors: TextColors, choices: &Choices) {
         "    }",
     ];
     const FONT_SIZE: f32 = 13.0;
-    const ROW_HEIGHT: f32 = 19.0;
     const MARGIN: f32 = 12.0;
-    let place = page.space(ROW_HEIGHT * EXAMPLE.len() as f32 + MARGIN * 2.0);
+    let row_height = (FONT_SIZE * choices.line_height()).round();
+    let place = page.space(row_height * EXAMPLE.len() as f32 + MARGIN * 2.0);
     let ui = &mut *page.ui;
     ui.canvas.fill_rounded(place, RADIUS, colors.background());
     ui.canvas
@@ -91,7 +96,7 @@ fn show_example(page: &mut Page, colors: TextColors, choices: &Choices) {
             for (text, color) in segments(line, &parts.unwrap_or_default(), colors) {
                 let style = TextStyle { color, ..plain };
                 let width = ui.text.measure(text, style).width;
-                let area = Rect::new(x, inside.y + index as f32 * ROW_HEIGHT, width + 1.0, ROW_HEIGHT);
+                let area = Rect::new(x, inside.y + index as f32 * row_height, width + 1.0, row_height);
                 ui.text.draw(ui.canvas, text, area, style);
                 x += width;
             }
@@ -199,7 +204,7 @@ fn show_appearance(page: &mut Page, choices: &mut Choices) -> bool {
     let colors = TextScheme::named(&choices.scheme).colors(page.style.scheme);
     show_example(page, colors, choices);
     show_schemes(page, choices);
-    page.group("", 2);
+    page.group("", 3);
     let font = if choices.font.is_empty() {
         USUAL_FONT
     } else {
@@ -210,6 +215,14 @@ fn show_appearance(page: &mut Page, choices: &mut Choices) -> bool {
     let sizes = u16::from(*FONT_SIZES.start())..=u16::from(*FONT_SIZES.end());
     count(page, "Font Size", "points", &mut size, &sizes);
     choices.font_size = u8::try_from(size).unwrap_or(choices.font_size);
+    let height = format!("{:.1} times the font size", choices.line_height());
+    step(
+        page,
+        "Line Height",
+        &height,
+        &mut choices.line_height_tenths,
+        &LINE_HEIGHTS_TENTHS,
+    );
     page.group("", 4);
     flip(page, "Line Numbers", "", &mut choices.has_line_numbers);
     flip(page, "Highlight Current Line", "", &mut choices.marks_line);

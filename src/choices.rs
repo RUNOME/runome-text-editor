@@ -50,10 +50,13 @@ pub struct Choices {
     /// The name of the font, or nothing for the usual one.
     pub font: String,
     pub font_size: u8,
+    /// How high a row is, in tenths of the size of the letters.
+    pub line_height_tenths: u16,
 }
 
 /// The sizes the user can choose from.
 pub const FONT_SIZES: RangeInclusive<u8> = 6..=48;
+pub const LINE_HEIGHTS_TENTHS: RangeInclusive<u16> = 10..=30;
 pub const MARGINS: RangeInclusive<u16> = 1..=1000;
 /// How many spaces a tab or a step may be as wide as.
 pub const INDENT_WIDTHS: RangeInclusive<u16> = 1..=32;
@@ -80,6 +83,7 @@ impl Default for Choices {
             marks_line: false,
             font: String::new(),
             font_size: 14,
+            line_height_tenths: 13,
         }
     }
 }
@@ -108,10 +112,18 @@ impl Choices {
         });
         let inside = |width: u16| width.clamp(*INDENT_WIDTHS.start(), *INDENT_WIDTHS.end());
         choices.font_size = choices.font_size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
+        let heights = LINE_HEIGHTS_TENTHS;
+        choices.line_height_tenths = choices.line_height_tenths.clamp(*heights.start(), *heights.end());
         choices.margin_letters = choices.margin_letters.clamp(*MARGINS.start(), *MARGINS.end());
         choices.tab_width = inside(choices.tab_width);
         choices.indent_width = inside(choices.indent_width);
         choices
+    }
+
+    /// Returns how high a row is, as a multiple of the size of the letters.
+    pub fn line_height(&self) -> f32 {
+        const TENTHS: f32 = 10.0;
+        f32::from(self.line_height_tenths) / TENTHS
     }
 
     pub fn look(&self) -> LookChoice {
@@ -166,6 +178,7 @@ mod tests {
             marks_line: true,
             font: "Hack".to_owned(),
             font_size: 20,
+            line_height_tenths: 17,
             ..Choices::default()
         };
         let text = toml::to_string(&chosen).expect("the choices have a form");

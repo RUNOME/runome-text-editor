@@ -137,7 +137,9 @@ pub fn show(
         selection: style.palette.accent.with_opacity(SELECTION_OPACITY),
         caret: has_caret.then_some(style.palette.text),
         wraps: page.choices.wraps,
+        line_height: page.choices.line_height(),
     };
+    let row_height = text_style.size * look.line_height;
     let colors = ColorLook {
         colors: page.colors,
         has_colors: page.choices.has_syntax_colors,
@@ -178,16 +180,14 @@ pub fn show(
         ui.type_at(id, caret, text_style, style.palette.view);
     }
     if page.choices.has_line_numbers {
-        let height = ui.text.measure("0", number_style).height;
         ui.clipped(area.inset(PADDING), |ui| {
             for (number, top) in lines {
-                let row = Rect::new(area.x, place.y + top, place.x - NUMBER_GAP - area.x, height);
+                let row = Rect::new(area.x, place.y + top, place.x - NUMBER_GAP - area.x, row_height);
                 ui.text.draw(ui.canvas, &number.to_string(), row, number_style);
             }
         });
     }
     if page.choices.has_map {
-        let row_height = ui.text.measure("0", text_style).height;
         overview_map::show(ui, style, map, document, place.height / row_height);
     }
     let menu_at_caret = caret.filter(|_| wants_menu);

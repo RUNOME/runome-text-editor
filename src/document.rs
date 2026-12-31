@@ -4,6 +4,7 @@ use std::{
     env,
     fs::{self, File, Permissions},
     io::{self, Write},
+    ops::Range,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -61,12 +62,22 @@ pub struct Document {
     coloring: Option<Coloring>,
     /// Whether the text had colors for a language the last time.
     has_language: bool,
+    prose: Prose,
     /// Whether the changes come from the last time and the user was not told yet.
     is_restored: bool,
     /// The state of the file on the disk that the user was told about.
     dismissed: Option<Option<SystemTime>>,
     /// How the lines of the file start, if it shows that.
     own_indentation: Option<LineStarts>,
+}
+
+/// Where the text is written for people, whose spelling can be checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Prose {
+    Everything,
+    /// The parts of each line.
+    Parts(Vec<Vec<Range<usize>>>),
+    Unknown,
 }
 
 /// What the lines of a file start with.
@@ -212,6 +223,21 @@ impl Document {
         Language::of_file(self.path(), &self.area.first_text()).map(Highlighter::new)
     }
 
+    /// Returns the parts of a line that are written for people.
+    pub fn prose(&self, line: usize, text: &str) -> Vec<Range<usize>> {
+        let whole = 0..text.len();
+        match &self.prose {
+            Prose::Everything => vec![whole],
+            Prose::Parts(lines) => {
+                let mut parts = lines.get(line).cloned().unwrap_or_default();
+                // The parts are older than the text for the time of one drawing.
+                parts.retain(|part| text.get(part.clone()).is_some());
+                parts
+            }
+            Prose::Unknown => Vec::new(),
+        }
+    }
+
     /// Returns all lines for a printer.
     pub fn print_lines(&self, colors: Option<TextColors>) -> Vec<PrintLine> {
         let mut coloring = colors.zip(self.highlighter());
@@ -240,18 +266,29 @@ impl Document {
         if self.coloring.as_ref() == Some(&new) {
             return;
         }
-        let may_color = new.look.has_colors && self.area.line_count() <= MOST_LINES;
-        let mut highlighter = self.highlighter().filter(|_| may_color);
+        let highlighter = self.highlighter();
         let has_language = highlighter.is_some();
+        let mut highlighter = highlighter.filter(|_| self.area.line_count() <= MOST_LINES);
+        let has_colors = new.look.has_colors;
+        let mut prose = Vec::new();
         // Plain text needs this only for another look, because new letters take over that of their line.
         let has_other_look = self.coloring.as_ref().is_none_or(|old| old.look != new.look);
         if highlighter.is_some() || has_other_look || self.has_language {
             self.area.color_lines(engine, |line| {
-                let parts = highlighter.as_mut().map(|highlighter| highlighter.next_line(line));
-                let parts = parts.into_iter().flatten();
-                parts.map(|(range, part)| (range, new.look.colors.of(part))).collect()
+                let Some(highlighter) = &mut highlighter else {
+                    return Vec::new();
+                };
+                let parts = highlighter.next_line(line);
+                prose.push(highlighter.prose(line, &parts));
+                let colored = parts.into_iter().filter(|_| has_colors);
+                colored.map(|(range, part)| (range, new.look.colors.of(part))).collect()
             });
         }
+        self.prose = match (has_language, highlighter.is_some()) {
+            (false, _) => Prose::Everything,
+            (true, true) => Prose::Parts(prose),
+            (true, false) => Prose::Unknown,
+        };
         self.has_language = has_language;
         self.coloring = Some(new);
     }
@@ -264,6 +301,7 @@ impl Document {
             origin: None,
             coloring: None,
             has_language: false,
+            prose: Prose::Everything,
             is_restored: false,
             dismissed: None,
             own_indentation: None,
@@ -304,6 +342,7 @@ impl Document {
             }),
             coloring: None,
             has_language: false,
+            prose: Prose::Everything,
             is_restored: false,
             dismissed: None,
             own_indentation: line_starts(&text),

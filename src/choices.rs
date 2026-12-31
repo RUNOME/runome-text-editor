@@ -38,6 +38,9 @@ pub struct Choices {
     pub uses_tabs: bool,
     pub tab_width: u16,
     pub indent_width: u16,
+    pub checks_spelling: bool,
+    /// The language of the dictionary, or nothing for the one of the user.
+    pub dictionary: String,
     /// Whether the documents of the last time come back.
     pub restores_session: bool,
     pub has_line_numbers: bool,
@@ -68,6 +71,8 @@ impl Default for Choices {
             uses_tabs: usual.uses_tabs,
             tab_width: usual.tab_width,
             indent_width: usual.step,
+            checks_spelling: true,
+            dictionary: String::new(),
             restores_session: true,
             wraps: true,
             has_line_numbers: false,

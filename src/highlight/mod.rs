@@ -38,7 +38,7 @@ pub struct Highlighter {
     open: Open,
 }
 
-type Parts = Vec<(Range<usize>, Part)>;
+pub type Parts = Vec<(Range<usize>, Part)>;
 
 fn is_word_letter(letter: char) -> bool {
     letter.is_alphanumeric() || letter == '_'
@@ -57,6 +57,11 @@ fn quote_end(line: &str, from: usize, mark: &str) -> Option<usize> {
         }
     }
     None
+}
+
+fn ranges_where(parts: &Parts, is_wanted: impl Fn(Part) -> bool) -> Vec<Range<usize>> {
+    let wanted = parts.iter().filter(|(_, part)| is_wanted(*part));
+    wanted.map(|(range, _)| range.clone()).collect()
 }
 
 impl Highlighter {
@@ -79,6 +84,29 @@ impl Highlighter {
             at = self.next_part(line, at, letter, &mut parts);
         }
         parts
+    }
+
+    /// Returns the parts of a line that are written for people, which excludes names and signs of the language.
+    pub fn prose(&self, line: &str, parts: &Parts) -> Vec<Range<usize>> {
+        let is_foreign: fn(Part) -> bool = match self.language.form {
+            Form::Code => {
+                let is_text = |part: Part| matches!(part, Part::Comment | Part::Text);
+                return ranges_where(parts, is_text);
+            }
+            Form::Keys => return ranges_where(parts, |part| part == Part::Comment),
+            Form::Changes => return Vec::new(),
+            Form::Markup => |part| part != Part::Comment,
+            Form::Markdown => |part| part == Part::Text,
+        };
+        let mut prose = Vec::new();
+        let mut at = 0;
+        for foreign in ranges_where(parts, is_foreign) {
+            prose.push(at..foreign.start);
+            at = foreign.end;
+        }
+        prose.push(at..line.len());
+        prose.retain(|part| !part.is_empty());
+        prose
     }
 
     /// Ends a comment or text of the line before and returns where the rest starts.

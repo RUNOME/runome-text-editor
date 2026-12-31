@@ -10,6 +10,7 @@ mod recent_list;
 mod schemes;
 mod search;
 mod session;
+mod spelling;
 mod start;
 mod storage;
 

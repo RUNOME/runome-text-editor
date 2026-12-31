@@ -12,6 +12,7 @@ use crate::{
     document::{ColorLook, Document, Grip},
     overview_map::{self, MAP_WIDTH},
     schemes::TextColors,
+    spelling::Speller,
 };
 
 const SELECTION_OPACITY: f32 = 0.4;
@@ -64,14 +65,43 @@ fn draw_margin(ui: &mut Ui, style: &Style, area: Rect, text_left: f32, letters: 
     }
 }
 
+/// Draws a wave below a misspelled word.
+fn draw_wave(ui: &mut Ui, word: Rect, color: Color) {
+    const STEP: f32 = 2.0;
+    const HEIGHT: f32 = 2.0;
+    const WIDTH: f32 = 1.0;
+    let bottom = word.bottom() - WIDTH;
+    let steps = (word.width / STEP).ceil() as usize;
+    let point = |step: usize| {
+        let x = (word.x + step as f32 * STEP).min(word.right());
+        let y = if step.is_multiple_of(2) {
+            bottom
+        } else {
+            bottom - HEIGHT
+        };
+        Point::new(x, y)
+    };
+    let points: Vec<Point> = (0..=steps).map(point).collect();
+    ui.canvas.stroke_lines(&points, WIDTH, color);
+}
+
 /// Draws a document and returns where the user asked for a menu.
-pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, page: PageLook) -> Option<Point> {
+pub fn show(
+    ui: &mut Ui,
+    style: &Style,
+    area: Rect,
+    document: &mut Document,
+    page: PageLook,
+    speller: &mut Speller,
+) -> Option<Point> {
     let whole = area;
     let map_width = if page.choices.has_map { MAP_WIDTH } else { 0.0 };
     let (area, map) = whole.split_left(whole.width - map_width);
     let id = Id::new(TEXT_AREA);
     let has_focus = ui.has_focus(id);
     let before = document.area.revision();
+    let wants_menu = has_focus && ui.shortcut(Modifiers::NONE, Keysym::Menu);
+    let wants_menu = wants_menu || (has_focus && ui.shortcut(Modifiers::SHIFT, Keysym::F10));
     while has_focus && let Some(event) = ui.take_text_event() {
         match event {
             TextEvent::Key(press) => press_key(ui, document, &press),
@@ -134,7 +164,17 @@ pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, pag
         }
     });
     document.area.draw(ui.text, ui.canvas, &look, place);
-    if let Some(caret) = document.area.caret_area(place) {
+    let first = document.area.first_line();
+    let last = lines.last().map_or(first, |(number, _)| number - 1).max(first);
+    let mistakes = speller.mistakes(document, first..last + 1);
+    let mistakes = document.area.place_areas(&mistakes, place);
+    ui.clipped(place, |ui| {
+        for word in mistakes {
+            draw_wave(ui, word, style.palette.error_text);
+        }
+    });
+    let caret = document.area.caret_area(place);
+    if let Some(caret) = caret {
         ui.type_at(id, caret, text_style, style.palette.view);
     }
     if page.choices.has_line_numbers {
@@ -150,7 +190,8 @@ pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, pag
         let row_height = ui.text.measure("0", text_style).height;
         overview_map::show(ui, style, map, document, place.height / row_height);
     }
-    menu_at
+    let menu_at_caret = caret.filter(|_| wants_menu);
+    menu_at.or(menu_at_caret.map(|caret| Point::new(caret.x, caret.bottom())))
 }
 
 fn follow_pointer(
@@ -216,8 +257,12 @@ fn follow_pointer(
     {
         ui.request(Request::OfferMarked(marked));
     }
-    if response.menu_at.is_some() {
+    if let Some(at) = response.menu_at {
         ui.focus(id);
+        // The menu is about the word under the pointer.
+        if !text.is_on_selection(inside(at)) {
+            text.click(ui.text, inside(at), 1);
+        }
     }
     response.menu_at
 }

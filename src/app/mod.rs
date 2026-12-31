@@ -37,6 +37,7 @@ use crate::{
     schemes::{TextColors, TextScheme},
     search::{SearchBar, SearchEvent},
     session::{Session, Shelf},
+    spelling::{Mistake, Speller},
     start::Start,
 };
 
@@ -59,7 +60,7 @@ struct Properties {
 
 /// A dialog that only has to be closed.
 enum Sheet {
-    Preferences(Preferences),
+    Preferences(Box<Preferences>),
     Properties(Properties),
     Shortcuts(ShortcutSheet),
     About(AboutSheet),
@@ -92,6 +93,9 @@ pub struct Editor {
     recent: Option<RecentList>,
     open_button: Rect,
     search: SearchBar,
+    speller: Speller,
+    /// The misspelled word that the open menu is about.
+    mistake: Option<Mistake>,
     sheet: Option<Sheet>,
     picking: Option<Picking>,
     printing: Option<Printing>,
@@ -186,6 +190,8 @@ impl Editor {
             recent: None,
             open_button: Rect::default(),
             search: SearchBar::default(),
+            speller: Speller::default(),
+            mistake: None,
             sheet: None,
             picking: None,
             printing: None,
@@ -303,7 +309,8 @@ impl Editor {
             choices: &self.choices,
             places: self.search.places(document),
         };
-        if let Some(at) = page::show(ui, style, rest, document, look) {
+        if let Some(at) = page::show(ui, style, rest, document, look, &mut self.speller) {
+            self.mistake = self.speller.mistake_at_caret(document);
             self.menu.open(MenuKind::Text, at);
             ui.refresh();
         }
@@ -346,7 +353,8 @@ impl Editor {
             ],
             MenuKind::Text => {
                 let has_selection = document.area.selected_text().is_some();
-                vec![
+                let mut items = self.mistake.as_ref().map(spelling_items).unwrap_or_default();
+                items.extend([
                     MenuItem::new("Undo", "Ctrl+Z", Action::Undo).enabled_if(document.area.can_undo()),
                     MenuItem::new("Redo", "Ctrl+Shift+Z", Action::Redo).enabled_if(document.area.can_redo()),
                     MenuItem::Line,
@@ -355,7 +363,8 @@ impl Editor {
                     MenuItem::new("Paste", "Ctrl+V", Action::Paste),
                     MenuItem::Line,
                     MenuItem::new("Select All", "Ctrl+A", Action::SelectAll),
-                ]
+                ]);
+                items
             }
             MenuKind::Rules => {
                 let rules = self.search.rules;
@@ -417,6 +426,24 @@ impl Editor {
     }
 }
 
+/// Returns what the menu offers for a misspelled word.
+fn spelling_items(mistake: &Mistake) -> Vec<MenuItem<Action>> {
+    let suggestions = mistake.suggestions.iter().enumerate();
+    let mut items: Vec<_> = suggestions
+        .map(|(index, word)| MenuItem::new(word.clone(), "", Action::Correct(index)))
+        .collect();
+    if items.is_empty() {
+        items.push(MenuItem::new("No Suggestions", "", Action::IgnoreWord).enabled_if(false));
+    }
+    items.extend([
+        MenuItem::Line,
+        MenuItem::new("Add to Dictionary", "", Action::AddWord),
+        MenuItem::new("Ignore", "", Action::IgnoreWord),
+        MenuItem::Line,
+    ]);
+    items
+}
+
 /// Returns the name of a document, with a dot in front of it while it has changes.
 fn title_of(document: &Document) -> String {
     let name = document.name();
@@ -439,6 +466,8 @@ impl App for Editor {
     fn show(&mut self, ui: &mut Ui) {
         let (style, _) = self.look();
         ui.text.set_monospace(&self.choices.font);
+        let dictionary = self.choices.checks_spelling.then_some(self.choices.dictionary.as_str());
+        self.speller.follow(dictionary, &self.waker);
         self.restore(ui);
         self.take_files(ui);
         self.follow_printing(ui);

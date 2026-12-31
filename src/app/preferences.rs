@@ -16,16 +16,21 @@ use crate::{
     choices::{Choices, FONT_SIZES, INDENT_WIDTHS, MARGINS},
     highlight::{Highlighter, Language, Part},
     schemes::{TEXT_SCHEMES, TextColors, TextScheme},
+    spelling::{self, Installed},
 };
 
 const USUAL_FONT: &str = "Usual Font";
+const USUAL_LANGUAGE: &str = "Your Language";
 const RADIUS: f32 = 9.0;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Preferences {
     dialog: Dialog,
     /// The open list of fonts.
     fonts: Option<Chooser>,
+    dictionaries: Vec<Installed>,
+    /// The open list of dictionaries.
+    languages: Option<Chooser>,
 }
 
 fn row<'a>(title: &'a str, subtitle: &'a str) -> RowContent<'a> {
@@ -260,6 +265,24 @@ fn show_lines(page: &mut Page, choices: &mut Choices) {
     );
 }
 
+/// Shows what is checked and returns whether the list of dictionaries is wanted.
+fn show_spelling(page: &mut Page, choices: &mut Choices, dictionaries: &[Installed]) -> bool {
+    if dictionaries.is_empty() {
+        page.title("Spelling");
+        page.note(
+            "Words cannot be checked, because no dictionary is installed. They are in packages such as hunspell-en_us.",
+        );
+        return false;
+    }
+    page.group("Spelling", 2);
+    flip(page, "Check Spelling", "", &mut choices.checks_spelling);
+    let used = dictionaries
+        .iter()
+        .find(|dictionary| dictionary.code == choices.dictionary);
+    let name = used.map_or_else(|| USUAL_LANGUAGE.to_owned(), Installed::name);
+    page.drop_down(row("Dictionary", ""), &name)
+}
+
 fn show_session(page: &mut Page, choices: &mut Choices) {
     page.group("Session", 2);
     flip(
@@ -281,7 +304,31 @@ fn show_session(page: &mut Page, choices: &mut Choices) {
     }
 }
 
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            dialog: Dialog::default(),
+            fonts: None,
+            dictionaries: spelling::installed(),
+            languages: None,
+        }
+    }
+}
+
 impl Preferences {
+    /// Shows the open list of dictionaries and takes the choice.
+    fn show_languages(&mut self, ui: &mut Ui, style: &Style, choices: &mut Choices) {
+        let Some(event) = self.languages.as_mut().and_then(|languages| languages.show(ui, style)) else {
+            return;
+        };
+        self.languages = None;
+        if let ChooserEvent::Chosen(index) = event {
+            let chosen = index.checked_sub(1).and_then(|index| self.dictionaries.get(index));
+            choices.dictionary = chosen.map(|dictionary| dictionary.code.clone()).unwrap_or_default();
+        }
+        ui.refresh();
+    }
+
     /// Draws the dialog last, over everything else, and returns whether it was closed.
     pub fn show(&mut self, ui: &mut Ui, style: &Style, choices: &mut Choices) -> bool {
         let bar = SheetBar {
@@ -290,13 +337,15 @@ impl Preferences {
             start: None,
             end: None,
         };
-        let is_covered = self.fonts.is_some();
-        let (wants_font, event) = ui.covered(is_covered, |ui| {
+        let is_covered = self.fonts.is_some() || self.languages.is_some();
+        let dictionaries = &self.dictionaries;
+        let ((wants_font, wants_language), event) = ui.covered(is_covered, |ui| {
             self.dialog.show_sheet(ui, style, bar, |page| {
                 let wants_font = show_appearance(page, choices);
                 show_lines(page, choices);
+                let wants_language = show_spelling(page, choices, dictionaries);
                 show_session(page, choices);
-                wants_font
+                (wants_font, wants_language)
             })
         });
         if wants_font {
@@ -318,6 +367,16 @@ impl Preferences {
             }
             ui.refresh();
         }
+        if wants_language {
+            let names: Vec<String> = std::iter::once(USUAL_LANGUAGE.to_owned())
+                .chain(self.dictionaries.iter().map(Installed::name))
+                .collect();
+            let used = |dictionary: &Installed| dictionary.code == choices.dictionary;
+            let chosen = self.dictionaries.iter().position(used).map_or(0, |index| index + 1);
+            self.languages = Some(Chooser::new("Dictionary", names, Some(chosen)));
+            ui.refresh();
+        }
+        self.show_languages(ui, style, choices);
         event == Some(SheetEvent::Closed)
     }
 }

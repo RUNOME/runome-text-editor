@@ -6,7 +6,7 @@ use rtk::{
     window::{Keysym, Modifiers, Request, Ui},
 };
 
-use super::{Editor, MenuKind, Sheet, preferences::Preferences, questions::Asking};
+use super::{Editor, MenuKind, Sheet, questions::Asking};
 use crate::{page, recent_list::RecentList, start::NEW_WINDOW_OPTION};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +49,10 @@ pub enum Action {
     ZoomReset,
     Look(LookChoice),
     FlipWrap,
+    /// Replaces the misspelled word with the suggestion at this position.
+    Correct(usize),
+    AddWord,
+    IgnoreWord,
     Properties,
     Preferences,
     Shortcuts,
@@ -165,6 +169,7 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
             ("Wrap Lines", "Alt+W"),
             ("Full Screen", "F11"),
             ("Main Menu", "F10"),
+            ("Menu of the Text", "Shift+F10"),
             ("Preferences", "Ctrl+,"),
             ("Keyboard Shortcuts", "Ctrl+?"),
             ("Close Window", "Ctrl+Shift+W"),
@@ -178,6 +183,28 @@ impl Editor {
             .and_then(|program| apps::start(std::process::Command::new(program).arg(NEW_WINDOW_OPTION)));
         if let Err(error) = started {
             self.asking = Some(Asking::Problem(format!("A new window cannot be opened: {error}")));
+        }
+    }
+
+    fn correct_word(&mut self, index: usize) {
+        let Some(mistake) = self.mistake.take() else {
+            return;
+        };
+        if let Some(suggestion) = mistake.suggestions.get(index) {
+            let document = &mut self.documents[self.selected];
+            document.area.replace(&[mistake.place], |_, _| suggestion.clone());
+        }
+    }
+
+    /// Accepts the word the user asked about, for all documents to come or only for now.
+    fn accept_word(&mut self, is_forever: bool) {
+        let Some(mistake) = self.mistake.take() else {
+            return;
+        };
+        if !is_forever {
+            self.speller.ignore(&mistake.word);
+        } else if let Err(error) = self.speller.add(&mistake.word) {
+            self.asking = Some(Asking::Problem(format!("The word cannot be added: {error}")));
         }
     }
 
@@ -235,8 +262,11 @@ impl Editor {
                 self.choices.wraps ^= true;
                 self.choices.save();
             }
+            Action::Correct(index) => self.correct_word(index),
+            Action::AddWord => self.accept_word(true),
+            Action::IgnoreWord => self.accept_word(false),
             Action::Properties => self.sheet = Some(Sheet::properties(document)),
-            Action::Preferences => self.sheet = Some(Sheet::Preferences(Preferences::default())),
+            Action::Preferences => self.sheet = Some(Sheet::Preferences(Box::default())),
             Action::Shortcuts => self.sheet = Some(Sheet::Shortcuts(ShortcutSheet::default())),
             Action::About => self.sheet = Some(Sheet::About(AboutSheet::default())),
         }

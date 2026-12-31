@@ -5,6 +5,7 @@ mod choices;
 mod document;
 mod highlight;
 mod page;
+mod recent_list;
 mod search;
 
 use std::{
@@ -36,7 +37,7 @@ fn main() -> ExitCode {
         .collect();
     let options = WindowOptions {
         app_id: "org.runome.TextEditor",
-        size: Size::new(760.0, 620.0),
+        size: Size::new(700.0, 520.0),
         min_size: Size::new(360.0, 240.0),
     };
     match run(options, |waker| Ok::<_, Infallible>(Editor::new(waker, files))) {

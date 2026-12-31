@@ -1,6 +1,7 @@
 //! A text file and the changes made to it.
 
 use std::{
+    env,
     fs::{self, File, Permissions},
     io::{self, Write},
     path::{Path, PathBuf},
@@ -15,6 +16,8 @@ use crate::highlight::{Highlighter, Language};
 /// Larger files would take too long to lay out.
 const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
 const NEW_NAME: &str = "New Document";
+/// Longer names of drafts end after this many letters.
+const MAX_DRAFT_NAME: usize = 30;
 
 /// A file on the disk as it was when the document last read or wrote it.
 struct Origin {
@@ -34,12 +37,16 @@ pub enum Grip {
 }
 
 pub struct Document {
+    /// Tells the documents of a window apart.
+    pub number: u64,
     pub area: TextArea,
     /// Selected text that the user holds with the pointer.
     pub grip: Grip,
     origin: Option<Origin>,
     /// Nothing until the text got its colors.
     coloring: Option<Coloring>,
+    /// Whether the text had colors for a language the last time.
+    has_language: bool,
 }
 
 /// Returns when a file changed last, or nothing if there is no such file.
@@ -103,53 +110,88 @@ fn write_text(path: &Path, text: &str) -> io::Result<()> {
     }
 }
 
-/// The state in which a document got its colors.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Coloring {
+/// Returns the first words of a text, which stand for its name until it has a file.
+fn draft_name(first_line: &str) -> String {
+    let line = first_line.trim();
+    if line.is_empty() {
+        return NEW_NAME.to_owned();
+    }
+    let mut name = String::new();
+    for word in line.split_whitespace() {
+        if !name.is_empty() {
+            if name.chars().count() + word.chars().count() >= MAX_DRAFT_NAME {
+                break;
+            }
+            name.push(' ');
+        }
+        name.push_str(word);
+    }
+    name.chars().take(MAX_DRAFT_NAME).collect()
+}
+
+/// Returns a folder as people write it, with a short sign for the home folder.
+pub fn folder_text(folder: &Path) -> String {
+    let in_home = env::home_dir().and_then(|home| Some(folder.strip_prefix(home).ok()?.to_owned()));
+    match in_home {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => folder.display().to_string(),
+    }
+}
+
+/// The state in which a document got its colors and its font.
+#[derive(Clone, Debug, PartialEq)]
+struct Coloring {
     revision: u64,
-    scheme: ColorScheme,
-    has_colors: bool,
-    language: Option<&'static Language>,
+    look: ColorLook,
+}
+
+/// What decides over the colors besides the text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorLook {
+    pub scheme: ColorScheme,
+    pub has_colors: bool,
+    pub font: String,
 }
 
 impl Document {
     /// Colors the text again if it or anything else that matters for the colors changed.
-    pub fn update_colors(&mut self, engine: &TextEngine, scheme: ColorScheme, has_colors: bool) {
+    pub fn update_colors(&mut self, engine: &TextEngine, look: ColorLook) {
         /// Larger files would make typing slow.
         const MOST_LINES: usize = 50_000;
-        let known = self.coloring.map(|coloring| coloring.revision);
-        if known == Some(self.area.revision())
-            && self
-                .coloring
-                .is_some_and(|coloring| (coloring.scheme, coloring.has_colors) == (scheme, has_colors))
-        {
+        let new = Coloring {
+            revision: self.area.revision(),
+            look,
+        };
+        if self.coloring.as_ref() == Some(&new) {
             return;
         }
-        let may_color = has_colors && self.area.line_count() <= MOST_LINES;
+        let may_color = new.look.has_colors && self.area.line_count() <= MOST_LINES;
         let language = Language::of_file(self.path(), &self.area.first_text()).filter(|_| may_color);
         let mut highlighter = language.map(Highlighter::new);
-        let had_language = self.coloring.is_some_and(|coloring| coloring.language.is_some());
-        if highlighter.is_some() || had_language {
+        // Plain text needs this only for another look, because new letters take over that of their line.
+        let has_other_look = self.coloring.as_ref().is_none_or(|old| old.look != new.look);
+        if highlighter.is_some() || has_other_look || self.has_language {
             self.area.color_lines(engine, |line| {
                 let parts = highlighter.as_mut().map(|highlighter| highlighter.next_line(line));
                 let parts = parts.into_iter().flatten();
-                parts.map(|(range, part)| (range, part.color(scheme))).collect()
+                parts
+                    .map(|(range, part)| (range, part.color(new.look.scheme)))
+                    .collect()
             });
         }
-        self.coloring = Some(Coloring {
-            revision: self.area.revision(),
-            scheme,
-            has_colors,
-            language,
-        });
+        self.has_language = language.is_some();
+        self.coloring = Some(new);
     }
 
     pub fn new(engine: &mut TextEngine, style: TextStyle) -> Self {
         Self {
+            number: 0,
             area: TextArea::new(engine, "", style),
             grip: Grip::None,
             origin: None,
             coloring: None,
+            has_language: false,
         }
     }
 
@@ -157,6 +199,7 @@ impl Document {
         let changed_at = change_time(path);
         let text = read_text(path)?;
         Ok(Self {
+            number: 0,
             area: TextArea::new(engine, &text, style),
             grip: Grip::None,
             origin: Some(Origin {
@@ -164,6 +207,7 @@ impl Document {
                 changed_at,
             }),
             coloring: None,
+            has_language: false,
         })
     }
 
@@ -171,9 +215,29 @@ impl Document {
         self.origin.as_ref().map(|origin| origin.path.as_path())
     }
 
+    /// Returns the name of the file, or the first words of a draft.
     pub fn name(&self) -> String {
         let name = self.path().and_then(Path::file_name);
-        name.map_or_else(|| NEW_NAME.to_owned(), |name| name.to_string_lossy().into_owned())
+        name.map_or_else(
+            || draft_name(&self.area.first_text()),
+            |name| name.to_string_lossy().into_owned(),
+        )
+    }
+
+    /// Returns a name for the file of a draft.
+    pub fn file_name(&self) -> String {
+        let name = self.name();
+        match self.path() {
+            Some(_) => name,
+            None => name.replace('/', "-") + ".txt",
+        }
+    }
+
+    /// Returns the folder of the file, or that there is none yet.
+    pub fn place(&self) -> String {
+        const DRAFT: &str = "Draft";
+        let folder = self.path().and_then(Path::parent);
+        folder.map_or_else(|| DRAFT.to_owned(), folder_text)
     }
 
     /// Returns whether this is an empty document nobody has used.
@@ -200,7 +264,7 @@ impl Document {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, os::unix::fs::PermissionsExt};
+    use std::os::unix::fs::PermissionsExt;
 
     use rtk::{Color, Edit};
 
@@ -255,6 +319,38 @@ mod tests {
         let mode = fs::metadata(&path).expect("the file exists").permissions().mode();
         assert_eq!(mode & 0o777, PRIVATE);
         assert_eq!(fs::read_dir(&folder.0).expect("the folder exists").count(), 2);
+    }
+
+    #[test]
+    fn a_draft_is_named_after_its_first_words() {
+        let names = [
+            ("", NEW_NAME),
+            ("  hi ", "hi"),
+            (
+                "a letter to somebody who lives far away",
+                "a letter to somebody who lives",
+            ),
+            (&"x".repeat(MAX_DRAFT_NAME * 2), &"x".repeat(MAX_DRAFT_NAME)),
+        ];
+        for (text, expected) in names {
+            assert_eq!(draft_name(text), expected);
+        }
+        let mut document = Document::new(&mut TextEngine::new(), TextStyle::new(14.0, Color::WHITE));
+        document
+            .area
+            .edit(&mut TextEngine::new(), Edit::Insert("1/2 cup".to_owned()));
+        assert_eq!(
+            (document.file_name().as_str(), document.place().as_str()),
+            ("1-2 cup.txt", "Draft")
+        );
+    }
+
+    #[test]
+    fn the_home_folder_has_a_short_sign() {
+        let home = env::home_dir().expect("the user has a home folder");
+        assert_eq!(folder_text(&home), "~");
+        assert_eq!(folder_text(&home.join("Demo")), "~/Demo");
+        assert_eq!(folder_text(Path::new("/etc")), "/etc");
     }
 
     #[test]

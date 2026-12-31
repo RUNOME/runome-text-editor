@@ -2,14 +2,14 @@
 
 use rlibadwaita::widgets::{Style, dragged_text, is_blink_on};
 use rtk::{
-    Align, Edit, Motion, Point, Rect, TextAreaLook, TextStyle,
+    Align, Color, Edit, Motion, Place, Point, Rect, TextAreaLook, TextStyle,
     reader::PartKind,
     window::{Copied, CursorIcon, DropKind, Id, KeyPress, Keysym, Modifiers, Request, TextEvent, Ui},
 };
 
 use crate::{
     choices::Choices,
-    document::{Document, Grip},
+    document::{ColorLook, Document, Grip},
 };
 
 const SELECTION_OPACITY: f32 = 0.4;
@@ -20,12 +20,17 @@ const BAR_MARGIN: f32 = 3.0;
 const MIN_BAR_LENGTH: f32 = 36.0;
 const BAR_OPACITY: f32 = 0.35;
 const TEXT_AREA: &str = "text";
+const LINE_OPACITY: f32 = 0.05;
+const FOUND_COLOR: Color = Color::from_rgb(0xe5a50a);
+const FOUND_OPACITY: f32 = 0.35;
 
 /// How all documents are shown.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PageLook {
+#[derive(Clone, Copy, Debug)]
+pub struct PageLook<'a> {
     pub font_size: f32,
-    pub choices: Choices,
+    pub choices: &'a Choices,
+    /// What the search found.
+    pub places: &'a [Place],
 }
 
 pub fn text_style(style: &Style, font_size: f32) -> TextStyle {
@@ -45,11 +50,16 @@ pub fn has_focus(ui: &Ui) -> bool {
 pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, page: PageLook) -> Option<Point> {
     let id = Id::new(TEXT_AREA);
     let has_focus = ui.has_focus(id);
+    let before = document.area.revision();
     while has_focus && let Some(event) = ui.take_text_event() {
         match event {
             TextEvent::Key(press) => press_key(ui, document, &press),
             TextEvent::Pasted(text) => document.area.edit(ui.text, Edit::Insert(text)),
         }
+    }
+    if document.area.revision() != before {
+        // The title was drawn before the text changed.
+        ui.refresh();
     }
     show_scroll_bar(ui, style, area, document);
     let text_style = text_style(style, page.font_size);
@@ -75,9 +85,28 @@ pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, pag
         caret: has_caret.then_some(style.palette.text),
         wraps: page.choices.wraps,
     };
-    document.update_colors(ui.text, style.scheme, page.choices.has_syntax_colors);
+    let colors = ColorLook {
+        scheme: style.scheme,
+        has_colors: page.choices.has_syntax_colors,
+        font: page.choices.font.clone(),
+    };
+    document.update_colors(ui.text, colors);
     let scale = ui.canvas.scale();
     let lines = document.area.lay_out(ui.text, &look, place, scale);
+    if page.choices.marks_line
+        && let Some(line) = document.area.caret_line_area(place)
+    {
+        let whole = Rect::new(area.x, line.y, area.width, line.height);
+        ui.clipped(area, |ui| {
+            ui.canvas.fill(whole, style.palette.text.with_opacity(LINE_OPACITY))
+        });
+    }
+    let found = document.area.place_areas(page.places, place);
+    ui.clipped(place, |ui| {
+        for found in found {
+            ui.canvas.fill(found, FOUND_COLOR.with_opacity(FOUND_OPACITY));
+        }
+    });
     document.area.draw(ui.text, ui.canvas, &look, place);
     if let Some(caret) = document.area.caret_area(place) {
         ui.type_at(id, caret, text_style, style.palette.view);

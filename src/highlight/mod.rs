@@ -4,9 +4,6 @@ mod languages;
 
 use std::ops::Range;
 
-use rlibadwaita::ColorScheme;
-use rtk::Color;
-
 pub use self::languages::Language;
 use self::languages::{Form, Quote};
 
@@ -23,24 +20,6 @@ pub enum Part {
     Type,
     Added,
     Removed,
-}
-
-impl Part {
-    pub fn color(self, scheme: ColorScheme) -> Color {
-        let (on_dark, on_light) = match self {
-            Part::Comment => (0x8c_8c_92, 0x74_74_78),
-            Part::Text | Part::Added => (0x9c_d0_8f, 0x2c_74_3a),
-            Part::Number => (0x7f_cf_bd, 0x1c_72_68),
-            Part::Keyword => (0xf0_8d_57, 0xb0_45_10),
-            Part::Name => (0xe8_c4_7c, 0x86_5c_00),
-            Part::Type => (0xd3_ab_e0, 0x7c_3a_94),
-            Part::Removed => (0xff_93_8c, 0xc3_00_00),
-        };
-        Color::from_rgb(match scheme {
-            ColorScheme::Dark => on_dark,
-            ColorScheme::Light => on_light,
-        })
-    }
 }
 
 /// What the end of a line leaves open for the next one.

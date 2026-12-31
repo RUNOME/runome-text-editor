@@ -158,7 +158,7 @@ impl Editor {
             self.selected = index;
             return;
         }
-        let style = page::text_style(&self.style.style(), self.font_size());
+        let style = page::text_style(&self.look().0, self.font_size());
         match Document::open(ui.text, style, path) {
             Ok(document) => {
                 // An empty document gives its place to the opened one.
@@ -182,12 +182,15 @@ impl Editor {
         let Some(path) = document.path().map(Path::to_owned) else {
             return;
         };
-        let style = page::text_style(&self.style.style(), self.font_size());
+        let style = page::text_style(&self.look().0, self.font_size());
+        let (line, index) = document.area.caret();
         match Document::open(ui.text, style, &path) {
             Ok(again) => {
                 let number = document.number;
-                self.documents[self.selected] = again;
-                self.documents[self.selected].number = number;
+                let document = &mut self.documents[self.selected];
+                *document = again;
+                document.number = number;
+                document.area.place_caret(line, index);
             }
             Err(problem) => self.asking = Some(Asking::Problem(problem)),
         }

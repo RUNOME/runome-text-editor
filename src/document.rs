@@ -8,10 +8,13 @@ use std::{
     time::SystemTime,
 };
 
-use rlibadwaita::ColorScheme;
-use rtk::{TextArea, TextEngine, TextStyle};
+use rtk::{Indentation, TextArea, TextEngine, TextStyle, print::PrintLine};
 
-use crate::highlight::{Highlighter, Language};
+use crate::{
+    highlight::{Highlighter, Language},
+    schemes::TextColors,
+    session::Kept,
+};
 
 /// Larger files would take too long to lay out.
 const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
@@ -36,6 +39,17 @@ pub enum Grip {
     Dragged,
 }
 
+/// What happened to a document that the user has to know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum News {
+    /// The changes were not saved the last time.
+    Restored,
+    /// Another program changed the file.
+    Changed,
+    /// There is no file any more.
+    Gone,
+}
+
 pub struct Document {
     /// Tells the documents of a window apart.
     pub number: u64,
@@ -47,6 +61,44 @@ pub struct Document {
     coloring: Option<Coloring>,
     /// Whether the text had colors for a language the last time.
     has_language: bool,
+    /// Whether the changes come from the last time and the user was not told yet.
+    is_restored: bool,
+    /// The state of the file on the disk that the user was told about.
+    dismissed: Option<Option<SystemTime>>,
+    /// How the lines of the file start, if it shows that.
+    own_indentation: Option<LineStarts>,
+}
+
+/// What the lines of a file start with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineStarts {
+    Tabs,
+    Spaces(u16),
+}
+
+/// Finds out how the lines of a text start, unless too few of them do.
+fn line_starts(text: &str) -> Option<LineStarts> {
+    const READ_LINES: usize = 2000;
+    const FEWEST_LINES: usize = 3;
+    const STEPS: [u16; 4] = [8, 4, 3, 2];
+    let lines = || text.lines().take(READ_LINES);
+    let spaces = |line: &str| line.bytes().take_while(|letter| *letter == b' ').count();
+    let tabs = lines().filter(|line| line.starts_with('\t')).count();
+    // A single space often belongs to a comment.
+    let widths: Vec<usize> = lines().map(spaces).filter(|width| *width > 1).collect();
+    if tabs.max(widths.len()) < FEWEST_LINES {
+        return None;
+    }
+    if tabs >= widths.len() {
+        return Some(LineStarts::Tabs);
+    }
+    // A few lines may be aligned with the text above them.
+    const FITTING_SHARE: f32 = 0.9;
+    let fits = |step: &u16| {
+        let fitting = widths.iter().filter(|width| **width % usize::from(*step) == 0).count();
+        fitting as f32 >= widths.len() as f32 * FITTING_SHARE
+    };
+    STEPS.into_iter().find(fits).map(LineStarts::Spaces)
 }
 
 /// Returns when a file changed last, or nothing if there is no such file.
@@ -149,12 +201,34 @@ struct Coloring {
 /// What decides over the colors besides the text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColorLook {
-    pub scheme: ColorScheme,
+    pub colors: TextColors,
     pub has_colors: bool,
     pub font: String,
 }
 
 impl Document {
+    /// Returns what finds the parts with colors, if the text is of a known language.
+    fn highlighter(&self) -> Option<Highlighter> {
+        Language::of_file(self.path(), &self.area.first_text()).map(Highlighter::new)
+    }
+
+    /// Returns all lines for a printer.
+    pub fn print_lines(&self, colors: Option<TextColors>) -> Vec<PrintLine> {
+        let mut coloring = colors.zip(self.highlighter());
+        let text = self.area.text();
+        let print_line = |line: &str| {
+            let parts = coloring.as_mut().map(|(colors, highlighter)| {
+                let parts = highlighter.next_line(line).into_iter();
+                parts.map(|(range, part)| (range, colors.of(part))).collect()
+            });
+            PrintLine {
+                text: line.to_owned(),
+                parts: parts.unwrap_or_default(),
+            }
+        };
+        text.lines().map(print_line).collect()
+    }
+
     /// Colors the text again if it or anything else that matters for the colors changed.
     pub fn update_colors(&mut self, engine: &TextEngine, look: ColorLook) {
         /// Larger files would make typing slow.
@@ -167,20 +241,18 @@ impl Document {
             return;
         }
         let may_color = new.look.has_colors && self.area.line_count() <= MOST_LINES;
-        let language = Language::of_file(self.path(), &self.area.first_text()).filter(|_| may_color);
-        let mut highlighter = language.map(Highlighter::new);
+        let mut highlighter = self.highlighter().filter(|_| may_color);
+        let has_language = highlighter.is_some();
         // Plain text needs this only for another look, because new letters take over that of their line.
         let has_other_look = self.coloring.as_ref().is_none_or(|old| old.look != new.look);
         if highlighter.is_some() || has_other_look || self.has_language {
             self.area.color_lines(engine, |line| {
                 let parts = highlighter.as_mut().map(|highlighter| highlighter.next_line(line));
                 let parts = parts.into_iter().flatten();
-                parts
-                    .map(|(range, part)| (range, part.color(new.look.scheme)))
-                    .collect()
+                parts.map(|(range, part)| (range, new.look.colors.of(part))).collect()
             });
         }
-        self.has_language = language.is_some();
+        self.has_language = has_language;
         self.coloring = Some(new);
     }
 
@@ -192,7 +264,31 @@ impl Document {
             origin: None,
             coloring: None,
             has_language: false,
+            is_restored: false,
+            dismissed: None,
+            own_indentation: None,
         }
+    }
+
+    /// Opens a document of the last time, where a text that was not saved counts as a change of the file.
+    pub fn restore(
+        engine: &mut TextEngine,
+        style: TextStyle,
+        kept: &Kept,
+        draft: Option<String>,
+    ) -> Result<Self, String> {
+        let mut document = match &kept.path {
+            Some(path) => Self::open(engine, style, path)?,
+            None => Self::new(engine, style),
+        };
+        if let Some(draft) = draft {
+            document.area = TextArea::new(engine, &draft, style);
+            document.area.set_unsaved();
+            document.is_restored = true;
+        }
+        document.number = kept.number;
+        document.area.place_caret(kept.line, kept.index);
+        Ok(document)
     }
 
     pub fn open(engine: &mut TextEngine, style: TextStyle, path: &Path) -> Result<Self, String> {
@@ -208,6 +304,9 @@ impl Document {
             }),
             coloring: None,
             has_language: false,
+            is_restored: false,
+            dismissed: None,
+            own_indentation: line_starts(&text),
         })
     }
 
@@ -245,6 +344,44 @@ impl Document {
         self.origin.is_none() && !self.area.is_changed()
     }
 
+    /// Moves lines the way the file does it, or else as the user chose.
+    pub fn use_indentation(&mut self, chosen: Indentation) {
+        let own = match self.own_indentation {
+            Some(LineStarts::Tabs) => Indentation {
+                uses_tabs: true,
+                ..chosen
+            },
+            Some(LineStarts::Spaces(step)) => Indentation {
+                uses_tabs: false,
+                step,
+                ..chosen
+            },
+            None => chosen,
+        };
+        self.area.set_indentation(own);
+    }
+
+    /// Returns what the user has to know about the document now.
+    pub fn news(&self) -> Option<News> {
+        let origin = self.origin.as_ref();
+        let on_disk = origin.map(|origin| change_time(&origin.path));
+        let is_known = |origin: &Origin| on_disk == Some(origin.changed_at) || on_disk == self.dismissed;
+        if origin.is_some_and(|origin| !is_known(origin)) {
+            return Some(if on_disk == Some(None) {
+                News::Gone
+            } else {
+                News::Changed
+            });
+        }
+        (self.is_restored && self.area.is_changed()).then_some(News::Restored)
+    }
+
+    /// Does not tell the same news again.
+    pub fn dismiss_news(&mut self) {
+        self.dismissed = self.path().map(change_time);
+        self.is_restored = false;
+    }
+
     /// Returns whether another program changed the file after the document read or wrote it.
     pub fn is_outdated(&self) -> bool {
         let origin = self.origin.as_ref();
@@ -256,6 +393,7 @@ impl Document {
         let changed_at = change_time(&path);
         self.origin = Some(Origin { path, changed_at });
         self.area.set_saved();
+        self.is_restored = false;
         // Another name can mean another language.
         self.coloring = None;
         Ok(())
@@ -379,6 +517,46 @@ mod tests {
         assert!(document.is_outdated());
         fs::remove_file(&path).expect("the file is ours");
         assert!(document.is_outdated());
+    }
+
+    #[test]
+    fn the_file_tells_how_its_lines_start() {
+        let cases = [
+            ("a\n\tb\n\tc\n\t\td\n", Some(LineStarts::Tabs)),
+            ("a\n    b\n        c\n    d\n", Some(LineStarts::Spaces(4))),
+            ("a\n  b\n    c\n      d\n", Some(LineStarts::Spaces(2))),
+            ("a\n  b\n", None),
+            ("/*\n * one\n * two\n * three\n */", None),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(line_starts(text), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn unsaved_changes_come_back_as_news() {
+        let folder = TestFolder::new("restore");
+        let path = folder.file("kept.txt", b"old");
+        let mut engine = TextEngine::new();
+        let style = TextStyle::new(14.0, Color::WHITE);
+        let kept = Kept {
+            number: 7,
+            path: Some(path.clone()),
+            has_draft: true,
+            line: 0,
+            index: 3,
+        };
+        let draft = Some("new text".to_owned());
+        let mut document = Document::restore(&mut engine, style, &kept, draft).expect("the file is text");
+        assert_eq!((document.number, document.area.caret()), (7, (0, 3)));
+        assert_eq!(document.news(), Some(News::Restored));
+        document.save_as(path.clone()).expect("the file is writable");
+        assert_eq!(document.news(), None);
+        assert_eq!(fs::read(&path).expect("the file exists"), b"new text");
+        fs::remove_file(&path).expect("the file is ours");
+        assert_eq!(document.news(), Some(News::Gone));
+        document.dismiss_news();
+        assert_eq!(document.news(), None);
     }
 
     #[test]

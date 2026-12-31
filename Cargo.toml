@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 regex = "1.13"
 rlibadwaita = { path = "../rlibadwaita", features = ["widgets"] }
-rtk = { path = "../rtk", features = ["window"] }
+rtk = { path = "../rtk", features = ["print", "window"] }
 runome-settings-daemon = { path = "../runome-settings-daemon", features = ["client"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1"

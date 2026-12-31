@@ -4,25 +4,29 @@ mod app;
 mod choices;
 mod document;
 mod highlight;
+mod overview_map;
 mod page;
 mod recent_list;
+mod schemes;
 mod search;
+mod session;
+mod start;
+mod storage;
 
-use std::{
-    convert::Infallible,
-    env,
-    path::{self, PathBuf},
-    process::ExitCode,
-};
+use std::{convert::Infallible, process::ExitCode};
 
+use rlibadwaita::single_window::SingleWindow;
 use rtk::{
     Size,
-    window::{WindowOptions, run},
+    window::{Waker, WindowOptions, run},
 };
 use tracing::error;
 use tracing_subscriber::EnvFilter;
 
-use crate::app::Editor;
+use crate::{
+    app::Editor,
+    start::{BUS_NAME, Start},
+};
 
 fn main() -> ExitCode {
     let filter = EnvFilter::try_from_env("RUNOME_LOG").unwrap_or_else(|_| EnvFilter::new("warn"));
@@ -30,17 +34,19 @@ fn main() -> ExitCode {
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .init();
-    // Whole paths let the editor notice that a file is open already.
-    let files: Vec<PathBuf> = env::args_os()
-        .skip(1)
-        .map(|file| path::absolute(&file).unwrap_or_else(|_| PathBuf::from(file)))
-        .collect();
+    let Some(mut start) = Start::from_arguments() else {
+        return ExitCode::SUCCESS;
+    };
     let options = WindowOptions {
         app_id: "org.runome.TextEditor",
         size: Size::new(700.0, 520.0),
         min_size: Size::new(360.0, 240.0),
     };
-    match run(options, |waker| Ok::<_, Infallible>(Editor::new(waker, files))) {
+    let editor = |waker: Waker| {
+        start.receiver = Some(SingleWindow::start(BUS_NAME, waker.clone()));
+        Ok::<_, Infallible>(Editor::new(waker, start))
+    };
+    match run(options, editor) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             error!(%error, "The text editor could not open");

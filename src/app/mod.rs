@@ -2,14 +2,19 @@
 
 mod actions;
 mod files;
+mod keeping;
 mod preferences;
+mod printing;
 mod questions;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Instant};
 
-use rlibadwaita::widgets::{
-    About, AboutSheet, Dialog, HeaderBar, Menu, MenuItem, SheetBar, SheetEvent, SheetRoom, ShortcutSheet, Style,
-    StyleWatch, TAB_BAR_HEIGHT, TabAction, symbol_button, tab_bar,
+use rlibadwaita::{
+    single_window::SingleWindow,
+    widgets::{
+        About, AboutSheet, Dialog, HeaderBar, LookChoice, Menu, MenuItem, SheetBar, SheetEvent, SheetRoom,
+        ShortcutSheet, Style, StyleWatch, TAB_BAR_HEIGHT, TabAction, symbol_button, tab_bar,
+    },
 };
 use rtk::{
     Color, Rect, TextCounts,
@@ -21,6 +26,7 @@ use self::{
     actions::{Action, SHORTCUT_GROUPS},
     files::Picking,
     preferences::Preferences,
+    printing::Printing,
     questions::{Asking, Closing},
 };
 use crate::{
@@ -28,7 +34,10 @@ use crate::{
     document::Document,
     page::{self, PageLook},
     recent_list::{OPEN_WIDTH, RecentEvent, RecentList, open_button},
+    schemes::{TextColors, TextScheme},
     search::{SearchBar, SearchEvent},
+    session::{Session, Shelf},
+    start::Start,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,8 +74,15 @@ pub struct Editor {
     count: u64,
     /// The files of closed tabs, the last one at the end.
     closed: Vec<PathBuf>,
-    /// Files from the command line that are not open yet.
+    /// Files from the command line or from later starts that are not open yet.
     to_open: Vec<PathBuf>,
+    receiver: Option<SingleWindow>,
+    /// The documents of the last time that are not open yet.
+    to_restore: Session,
+    shelf: Option<Shelf>,
+    /// What was written down last, and when.
+    kept: Option<Session>,
+    kept_at: Option<Instant>,
     choices: Choices,
     zoom: f32,
     menu: Menu<MenuKind>,
@@ -78,6 +94,7 @@ pub struct Editor {
     search: SearchBar,
     sheet: Option<Sheet>,
     picking: Option<Picking>,
+    printing: Option<Printing>,
     asking: Option<Asking>,
     /// Documents that wait to be closed.
     closing: Option<Closing>,
@@ -148,7 +165,7 @@ impl Properties {
 }
 
 impl Editor {
-    pub fn new(waker: Waker, files: Vec<PathBuf>) -> Self {
+    pub fn new(waker: Waker, start: Start) -> Self {
         Self {
             style: StyleWatch::start(waker.clone()),
             waker,
@@ -156,7 +173,12 @@ impl Editor {
             selected: 0,
             count: 0,
             closed: Vec::new(),
-            to_open: files,
+            to_open: start.files,
+            receiver: start.receiver,
+            to_restore: start.session,
+            shelf: start.shelf,
+            kept: None,
+            kept_at: None,
             choices: Choices::load(),
             zoom: 1.0,
             menu: Menu::default(),
@@ -166,6 +188,7 @@ impl Editor {
             search: SearchBar::default(),
             sheet: None,
             picking: None,
+            printing: None,
             asking: None,
             closing: None,
             is_closing: false,
@@ -174,6 +197,13 @@ impl Editor {
 
     fn font_size(&self) -> f32 {
         f32::from(self.choices.font_size) * self.zoom
+    }
+
+    /// Returns the style of the window and the colors of the text, which belong together.
+    fn look(&self) -> (Style, TextColors) {
+        let style = self.choices.look().apply(self.style.style());
+        let colors = TextScheme::named(&self.choices.scheme).colors(style.scheme);
+        (colors.tint(style), colors)
     }
 
     /// Adds a document at the end and selects it.
@@ -185,7 +215,7 @@ impl Editor {
     }
 
     fn add_new(&mut self, ui: &mut Ui) {
-        let style = page::text_style(&self.style.style(), self.font_size());
+        let style = page::text_style(&self.look().0, self.font_size());
         self.keep(Document::new(ui.text, style));
         page::focus(ui);
         ui.refresh();
@@ -254,15 +284,22 @@ impl Editor {
         if self.documents.is_empty() {
             return;
         }
+        let below_news = self.show_news(ui, style, below_tabs);
+        if self.documents.is_empty() {
+            return;
+        }
         let font_size = self.font_size();
+        let (_, colors) = self.look();
         let document = &mut self.documents[self.selected];
-        let (rest, event) = self.search.show(ui, style, below_tabs, document);
+        document.use_indentation(self.choices.indentation());
+        let (rest, event) = self.search.show(ui, style, below_news, document);
         if let Some(SearchEvent::ShowRules(button)) = event {
             self.menu.open_below(MenuKind::Rules, button);
             ui.refresh();
         }
         let look = PageLook {
             font_size,
+            colors,
             choices: &self.choices,
             places: self.search.places(document),
         };
@@ -273,14 +310,20 @@ impl Editor {
     }
 
     fn menu_items(&self, kind: MenuKind) -> Vec<MenuItem<Action>> {
+        const PERCENT: f32 = 100.0;
+        const LOOKS: [LookChoice; 3] = [LookChoice::Follow, LookChoice::Light, LookChoice::Dark];
         let document = &self.documents[self.selected];
         let is_changed = document.area.is_changed();
         match kind {
             MenuKind::Main => vec![
-                MenuItem::Steps {
-                    label: "Zoom",
-                    less: Some(Action::ZoomOut),
-                    more: Some(Action::ZoomIn),
+                MenuItem::Looks {
+                    chosen: self.choices.look(),
+                    actions: LOOKS.map(Action::Look),
+                },
+                MenuItem::Line,
+                MenuItem::Zoom {
+                    percent: (self.zoom * PERCENT).round() as u32,
+                    actions: [Action::ZoomOut, Action::ZoomReset, Action::ZoomIn],
                 },
                 MenuItem::Line,
                 MenuItem::new("New Window", "Ctrl+N", Action::NewWindow),
@@ -292,6 +335,9 @@ impl Editor {
                 MenuItem::Line,
                 MenuItem::new("Find/Replace…", "Ctrl+F", Action::Find),
                 MenuItem::new("Go to Line…", "Ctrl+I", Action::GoToLine),
+                MenuItem::Line,
+                MenuItem::new("Print…", "Ctrl+P", Action::Print),
+                MenuItem::Line,
                 MenuItem::new("Full Screen", "F11", Action::Fullscreen),
                 MenuItem::Line,
                 MenuItem::new("Preferences", "Ctrl+,", Action::Preferences),
@@ -325,7 +371,11 @@ impl Editor {
     fn show_menu(&mut self, ui: &mut Ui, style: &Style) {
         if let Some(kind) = self.menu.kind() {
             let items = self.menu_items(kind);
-            if let Some(action) = self.menu.show(ui, style, &items) {
+            let action = self.menu.show(ui, style, &items);
+            if !self.menu.is_open() {
+                page::focus(ui);
+            }
+            if let Some(action) = action {
                 self.act(action, ui);
             }
         }
@@ -383,15 +433,15 @@ impl App for Editor {
     }
 
     fn background(&self) -> Color {
-        self.style.style().palette.view
+        self.look().0.palette.view
     }
 
     fn show(&mut self, ui: &mut Ui) {
-        let style = self.style.style();
+        let (style, _) = self.look();
         ui.text.set_monospace(&self.choices.font);
-        for path in std::mem::take(&mut self.to_open) {
-            self.open(ui, &path);
-        }
+        self.restore(ui);
+        self.take_files(ui);
+        self.follow_printing(ui);
         if self.is_closing {
             return;
         }
@@ -403,7 +453,8 @@ impl App for Editor {
             return;
         }
         let has_popup = self.menu.is_open() || self.recent.is_some() || self.sheet.is_some();
-        let is_covered = has_popup || self.picking.is_some() || self.asking.is_some();
+        let has_window = self.picking.is_some() || self.is_choosing_printer();
+        let is_covered = has_popup || has_window || self.asking.is_some();
         ui.covered(is_covered, |ui| self.content(ui, &style));
         if self.documents.is_empty() {
             return;
@@ -415,14 +466,17 @@ impl App for Editor {
             self.show_sheet(ui, &style);
         });
         self.ask(ui, &style);
+        if !self.is_closing {
+            self.keep_session(ui);
+        }
     }
 
     fn is_running(&mut self) -> bool {
-        !self.is_closing
+        !self.is_closing || self.is_sending()
     }
 
     fn may_close(&mut self) -> bool {
-        if self.asking.is_none() && self.picking.is_none() {
+        if self.asking.is_none() && self.picking.is_none() && !self.is_choosing_printer() {
             // What is open would take the first click on the question.
             self.menu.close();
             self.recent = None;

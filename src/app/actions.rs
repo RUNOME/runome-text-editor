@@ -1,13 +1,13 @@
 //! What the user can do with menus and keys.
 
-use rlibadwaita::widgets::{AboutSheet, ShortcutGroup, ShortcutSheet};
+use rlibadwaita::widgets::{AboutSheet, LookChoice, ShortcutGroup, ShortcutSheet};
 use rtk::{
     Seek, apps,
     window::{Keysym, Modifiers, Request, Ui},
 };
 
 use super::{Editor, MenuKind, Sheet, preferences::Preferences, questions::Asking};
-use crate::{page, recent_list::RecentList};
+use crate::{page, recent_list::RecentList, start::NEW_WINDOW_OPTION};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -17,6 +17,9 @@ pub enum Action {
     Save,
     SaveAs,
     Revert,
+    /// Reads the file again without a question.
+    Reload,
+    Print,
     CloseTab,
     NextTab,
     PreviousTab,
@@ -44,6 +47,8 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    Look(LookChoice),
+    FlipWrap,
     Properties,
     Preferences,
     Shortcuts,
@@ -57,13 +62,14 @@ const MAX_ZOOM: f32 = 4.0;
 const NONE: Modifiers = Modifiers::NONE;
 const CTRL: Modifiers = Modifiers::CTRL;
 const CTRL_SHIFT: Modifiers = Modifiers::CTRL_SHIFT;
-pub const SHORTCUTS: [(Modifiers, Keysym, Action); 38] = [
+pub const SHORTCUTS: [(Modifiers, Keysym, Action); 40] = [
     (CTRL, Keysym::t, Action::New),
     (CTRL, Keysym::n, Action::NewWindow),
     (CTRL, Keysym::o, Action::Open),
     (CTRL, Keysym::k, Action::ShowRecent),
     (CTRL, Keysym::s, Action::Save),
     (CTRL_SHIFT, Keysym::s, Action::SaveAs),
+    (CTRL, Keysym::p, Action::Print),
     (CTRL, Keysym::w, Action::CloseTab),
     (CTRL, Keysym::Page_Down, Action::NextTab),
     (CTRL, Keysym::Page_Up, Action::PreviousTab),
@@ -93,6 +99,7 @@ pub const SHORTCUTS: [(Modifiers, Keysym, Action); 38] = [
     (CTRL, Keysym::KP_Subtract, Action::ZoomOut),
     (CTRL, Keysym::_0, Action::ZoomReset),
     (Modifiers::ALT, Keysym::Return, Action::Properties),
+    (Modifiers::ALT, Keysym::w, Action::FlipWrap),
     (CTRL, Keysym::comma, Action::Preferences),
     (CTRL_SHIFT, Keysym::question, Action::Shortcuts),
     (CTRL, Keysym::question, Action::Shortcuts),
@@ -116,6 +123,7 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
             ("Open Recent Document", "Ctrl+K"),
             ("Save", "Ctrl+S"),
             ("Save As", "Ctrl+Shift+S"),
+            ("Print", "Ctrl+P"),
             ("Document Properties", "Alt+Enter"),
             ("Close Document", "Ctrl+W"),
             ("Reopen Closed Document", "Ctrl+Shift+T"),
@@ -154,6 +162,7 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
             ("Zoom In", "Ctrl++"),
             ("Zoom Out", "Ctrl+-"),
             ("Reset Zoom", "Ctrl+0"),
+            ("Wrap Lines", "Alt+W"),
             ("Full Screen", "F11"),
             ("Main Menu", "F10"),
             ("Preferences", "Ctrl+,"),
@@ -165,7 +174,8 @@ pub const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
 
 impl Editor {
     fn open_window(&mut self) {
-        let started = std::env::current_exe().and_then(|program| apps::start(&mut std::process::Command::new(program)));
+        let started = std::env::current_exe()
+            .and_then(|program| apps::start(std::process::Command::new(program).arg(NEW_WINDOW_OPTION)));
         if let Err(error) = started {
             self.asking = Some(Asking::Problem(format!("A new window cannot be opened: {error}")));
         }
@@ -181,6 +191,8 @@ impl Editor {
             Action::Save => self.save(),
             Action::SaveAs => self.ask_for_place(),
             Action::Revert => self.asking = Some(Asking::Revert),
+            Action::Reload => self.revert(ui),
+            Action::Print => self.ask_for_printer(),
             Action::CloseTab => {
                 let number = document.number;
                 self.close(vec![number]);
@@ -215,6 +227,14 @@ impl Editor {
             Action::ZoomIn => self.zoom = (self.zoom * ZOOM_STEP).min(MAX_ZOOM),
             Action::ZoomOut => self.zoom = (self.zoom / ZOOM_STEP).max(MIN_ZOOM),
             Action::ZoomReset => self.zoom = 1.0,
+            Action::Look(look) => {
+                self.choices.set_look(look);
+                self.choices.save();
+            }
+            Action::FlipWrap => {
+                self.choices.wraps ^= true;
+                self.choices.save();
+            }
             Action::Properties => self.sheet = Some(Sheet::properties(document)),
             Action::Preferences => self.sheet = Some(Sheet::Preferences(Preferences::default())),
             Action::Shortcuts => self.sheet = Some(Sheet::Shortcuts(ShortcutSheet::default())),

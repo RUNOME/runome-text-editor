@@ -10,6 +10,8 @@ use rtk::{
 use crate::{
     choices::Choices,
     document::{ColorLook, Document, Grip},
+    overview_map::{self, MAP_WIDTH},
+    schemes::TextColors,
 };
 
 const SELECTION_OPACITY: f32 = 0.4;
@@ -28,6 +30,7 @@ const FOUND_OPACITY: f32 = 0.35;
 #[derive(Clone, Copy, Debug)]
 pub struct PageLook<'a> {
     pub font_size: f32,
+    pub colors: TextColors,
     pub choices: &'a Choices,
     /// What the search found.
     pub places: &'a [Place],
@@ -46,8 +49,26 @@ pub fn has_focus(ui: &Ui) -> bool {
     ui.has_focus(Id::new(TEXT_AREA))
 }
 
+/// Shades what lies behind the longest line the user wants.
+fn draw_margin(ui: &mut Ui, style: &Style, area: Rect, text_left: f32, letters: u16, text_style: TextStyle) {
+    const SHADE_OPACITY: f32 = 0.03;
+    const EDGE_OPACITY: f32 = 0.1;
+    const MEASURED_LETTERS: usize = 100;
+    let measured = ui.text.measure(&"0".repeat(MEASURED_LETTERS), text_style).width;
+    let left = (text_left + measured / MEASURED_LETTERS as f32 * f32::from(letters)).round();
+    if left < area.right() {
+        let shade = Rect::new(left, area.y, area.right() - left, area.height);
+        let edge = Rect::new(left, area.y, 1.0, area.height);
+        ui.canvas.fill(shade, style.palette.text.with_opacity(SHADE_OPACITY));
+        ui.canvas.fill(edge, style.palette.text.with_opacity(EDGE_OPACITY));
+    }
+}
+
 /// Draws a document and returns where the user asked for a menu.
 pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, page: PageLook) -> Option<Point> {
+    let whole = area;
+    let map_width = if page.choices.has_map { MAP_WIDTH } else { 0.0 };
+    let (area, map) = whole.split_left(whole.width - map_width);
     let id = Id::new(TEXT_AREA);
     let has_focus = ui.has_focus(id);
     let before = document.area.revision();
@@ -61,8 +82,10 @@ pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, pag
         // The title was drawn before the text changed.
         ui.refresh();
     }
-    show_scroll_bar(ui, style, area, document);
     let text_style = text_style(style, page.font_size);
+    if !page.choices.has_map {
+        show_scroll_bar(ui, style, area, document);
+    }
     let number_style = TextStyle {
         color: style.palette.dim_text,
         ..text_style.align(Align::End)
@@ -86,13 +109,16 @@ pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, pag
         wraps: page.choices.wraps,
     };
     let colors = ColorLook {
-        scheme: style.scheme,
+        colors: page.colors,
         has_colors: page.choices.has_syntax_colors,
         font: page.choices.font.clone(),
     };
     document.update_colors(ui.text, colors);
     let scale = ui.canvas.scale();
     let lines = document.area.lay_out(ui.text, &look, place, scale);
+    if page.choices.has_margin {
+        draw_margin(ui, style, area, place.x, page.choices.margin_letters, text_style);
+    }
     if page.choices.marks_line
         && let Some(line) = document.area.caret_line_area(place)
     {
@@ -119,6 +145,10 @@ pub fn show(ui: &mut Ui, style: &Style, area: Rect, document: &mut Document, pag
                 ui.text.draw(ui.canvas, &number.to_string(), row, number_style);
             }
         });
+    }
+    if page.choices.has_map {
+        let row_height = ui.text.measure("0", text_style).height;
+        overview_map::show(ui, style, map, document, place.height / row_height);
     }
     menu_at
 }
@@ -220,8 +250,7 @@ fn press_key(ui: &mut Ui, document: &mut Document, press: &KeyPress) {
         Keysym::BackSpace => Edit::DeleteBefore,
         Keysym::Delete => Edit::DeleteAfter,
         Keysym::ISO_Left_Tab => Edit::Unindent,
-        Keysym::Tab if document.area.selected_text().is_some() => Edit::Indent,
-        Keysym::Tab => Edit::Insert("\t".to_owned()),
+        Keysym::Tab => Edit::Indent,
         _ => match press.typed() {
             Some(text) => Edit::Insert(text.to_owned()),
             None => return,

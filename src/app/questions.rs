@@ -35,6 +35,8 @@ pub enum Reply {
 /// Documents that close together, as soon as those to keep are saved.
 #[derive(Debug, Default)]
 pub struct Closing {
+    /// Whether the user closes the window, whose files come back at the next start.
+    is_window: bool,
     numbers: Vec<u64>,
     to_save: VecDeque<u64>,
 }
@@ -98,7 +100,7 @@ impl Editor {
     pub(super) fn save(&mut self) {
         let document = &self.documents[self.selected];
         match document.path() {
-            Some(_) if document.is_outdated() => self.asking = Some(Asking::Overwrite),
+            Some(path) if document.is_outdated() && path.exists() => self.asking = Some(Asking::Overwrite),
             Some(path) => self.save_to(path.to_owned()),
             None => self.ask_for_place(),
         }
@@ -121,6 +123,10 @@ impl Editor {
 
     /// Closes documents, and asks first if some of them have changes.
     pub(super) fn close(&mut self, numbers: Vec<u64>) {
+        self.close_all_of(numbers, false);
+    }
+
+    fn close_all_of(&mut self, numbers: Vec<u64>, is_window: bool) {
         let closes = |document: &&Document| numbers.contains(&document.number);
         let changed = self
             .documents
@@ -129,6 +135,7 @@ impl Editor {
             .filter(|document| document.area.is_changed());
         let items: Vec<(u64, Item)> = changed.map(|document| (document.number, item_of(document))).collect();
         self.closing = Some(Closing {
+            is_window,
             numbers,
             to_save: VecDeque::new(),
         });
@@ -142,7 +149,7 @@ impl Editor {
 
     pub(super) fn close_window(&mut self) {
         let all = self.documents.iter().map(|document| document.number).collect();
-        self.close(all);
+        self.close_all_of(all, true);
     }
 
     /// Saves the next document, or closes all of them once nothing is left to save.
@@ -161,7 +168,12 @@ impl Editor {
             return;
         }
         let numbers = std::mem::take(&mut closing.numbers);
+        let is_window = closing.is_window;
         self.closing = None;
+        let is_last = self.documents.iter().all(|document| numbers.contains(&document.number));
+        if is_last {
+            self.finish_session(is_window);
+        }
         let selected = self.documents.get(self.selected).map(|document| document.number);
         let before = self.documents[..self.selected.min(self.documents.len())].iter();
         let closed_before = before.filter(|document| numbers.contains(&document.number)).count();
@@ -174,7 +186,7 @@ impl Editor {
         let place = selected.and_then(|number| self.position(number));
         let last = self.documents.len().saturating_sub(1);
         self.selected = place.unwrap_or_else(|| (self.selected - closed_before).min(last));
-        self.is_closing |= self.documents.is_empty();
+        self.is_closing |= is_last;
         self.waker.wake();
     }
 
@@ -243,9 +255,10 @@ mod tests {
     use rtk::{Color, Edit, TextEngine, TextStyle, window::Waker};
 
     use super::*;
+    use crate::start::Start;
 
     fn editor() -> Editor {
-        Editor::new(Waker::without_window().expect("there is a pipe"), Vec::new())
+        Editor::new(Waker::without_window().expect("there is a pipe"), Start::default())
     }
 
     /// Adds a document for a file of its own with a change that is not saved.

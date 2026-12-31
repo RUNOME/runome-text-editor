@@ -2,16 +2,44 @@
 
 use std::{fs, io, ops::RangeInclusive, path::PathBuf};
 
-use rtk::file_apps::config_home;
+use rlibadwaita::widgets::LookChoice;
+use rtk::{Indentation, file_apps::config_home};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
+use crate::storage::replace_file;
+
 const FILE_NAME: &str = "text-editor.toml";
+
+/// The style of the window as it is written down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Look {
+    #[default]
+    Follow,
+    Light,
+    Dark,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Choices {
+    look: Look,
+    /// The name of the colors for the text.
+    pub scheme: String,
     pub wraps: bool,
+    /// Whether a line shows how long lines should be at most.
+    pub has_margin: bool,
+    /// The letters before that line.
+    pub margin_letters: u16,
+    /// Whether a small picture of the text is beside it.
+    pub has_map: bool,
+    pub indents_new_lines: bool,
+    pub uses_tabs: bool,
+    pub tab_width: u16,
+    pub indent_width: u16,
+    /// Whether the documents of the last time come back.
+    pub restores_session: bool,
     pub has_line_numbers: bool,
     pub has_syntax_colors: bool,
     /// Whether the line with the caret has another background.
@@ -23,10 +51,24 @@ pub struct Choices {
 
 /// The sizes the user can choose from.
 pub const FONT_SIZES: RangeInclusive<u8> = 6..=48;
+pub const MARGINS: RangeInclusive<u16> = 1..=1000;
+/// How many spaces a tab or a step may be as wide as.
+pub const INDENT_WIDTHS: RangeInclusive<u16> = 1..=32;
 
 impl Default for Choices {
     fn default() -> Self {
+        let usual = Indentation::default();
         Self {
+            look: Look::Follow,
+            scheme: String::new(),
+            has_margin: false,
+            margin_letters: 80,
+            has_map: false,
+            indents_new_lines: usual.is_automatic,
+            uses_tabs: usual.uses_tabs,
+            tab_width: usual.tab_width,
+            indent_width: usual.step,
+            restores_session: true,
             wraps: true,
             has_line_numbers: false,
             has_syntax_colors: true,
@@ -59,18 +101,41 @@ impl Choices {
             warn!(%error, "The choices of the text editor are not understood");
             Self::default()
         });
+        let inside = |width: u16| width.clamp(*INDENT_WIDTHS.start(), *INDENT_WIDTHS.end());
         choices.font_size = choices.font_size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
+        choices.margin_letters = choices.margin_letters.clamp(*MARGINS.start(), *MARGINS.end());
+        choices.tab_width = inside(choices.tab_width);
+        choices.indent_width = inside(choices.indent_width);
         choices
     }
 
-    fn write(&self) -> io::Result<()> {
-        let file = file()?;
-        if let Some(folder) = file.parent() {
-            fs::create_dir_all(folder)?;
+    pub fn look(&self) -> LookChoice {
+        match self.look {
+            Look::Follow => LookChoice::Follow,
+            Look::Light => LookChoice::Light,
+            Look::Dark => LookChoice::Dark,
         }
-        let new_file = file.with_extension("toml.new");
-        fs::write(&new_file, toml::to_string(self).map_err(io::Error::other)?)?;
-        fs::rename(new_file, file)
+    }
+
+    pub fn set_look(&mut self, look: LookChoice) {
+        self.look = match look {
+            LookChoice::Follow => Look::Follow,
+            LookChoice::Light => Look::Light,
+            LookChoice::Dark => Look::Dark,
+        };
+    }
+
+    pub fn indentation(&self) -> Indentation {
+        Indentation {
+            uses_tabs: self.uses_tabs,
+            tab_width: self.tab_width,
+            step: self.indent_width,
+            is_automatic: self.indents_new_lines,
+        }
+    }
+
+    fn write(&self) -> io::Result<()> {
+        replace_file(&file()?, &toml::to_string(self).map_err(io::Error::other)?)
     }
 
     pub fn save(&self) {
@@ -87,12 +152,16 @@ mod tests {
     #[test]
     fn choices_come_back_and_missing_ones_are_the_usual() {
         let chosen = Choices {
+            look: Look::Light,
+            scheme: "Harbor".to_owned(),
+            uses_tabs: false,
             wraps: false,
             has_line_numbers: true,
             has_syntax_colors: false,
             marks_line: true,
             font: "Hack".to_owned(),
             font_size: 20,
+            ..Choices::default()
         };
         let text = toml::to_string(&chosen).expect("the choices have a form");
         assert_eq!(toml::from_str::<Choices>(&text), Ok(chosen));

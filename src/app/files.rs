@@ -198,7 +198,10 @@ impl Editor {
 
     /// Adds a file to the recent ones, which all programs show.
     pub(super) fn remember(&self, path: PathBuf) {
-        if may_remember_files()
+        // The tests leave the list of the user alone.
+        let is_test = cfg!(test);
+        if !is_test
+            && may_remember_files()
             && let Err(error) = recent::add_recent(&[path], "runome-text-editor")
         {
             tracing::warn!(%error, "The recent files do not have the document");

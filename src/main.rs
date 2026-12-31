@@ -14,7 +14,7 @@ mod spelling;
 mod start;
 mod storage;
 
-use std::{convert::Infallible, process::ExitCode};
+use std::{convert::Infallible, env, process::ExitCode};
 
 use rlibadwaita::single_window::SingleWindow;
 use rtk::{
@@ -29,7 +29,18 @@ use crate::{
     start::{BUS_NAME, Start},
 };
 
+const HELP: &str = "runome-text-editor, the text editor of the RUNOME desktop
+
+Usage: runome-text-editor [--new-window] [FILE]...
+
+  --new-window  Open the files in a window of their own
+  --help        Show this text";
+
 fn main() -> ExitCode {
+    if env::args().nth(1).is_some_and(|first| first == "--help") {
+        println!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
     let filter = EnvFilter::try_from_env("RUNOME_LOG").unwrap_or_else(|_| EnvFilter::new("warn"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)

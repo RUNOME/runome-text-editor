@@ -19,3 +19,11 @@ reason = "The screen reader library accesskit_unix still needs zbus 5 with zbus_
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0372"
 reason = "The screen reader library accesskit_unix still needs zbus 5 with zvariant_derive, which is part of zbus since version 6."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "The calendar libraries icalendar and rrule still need chrono, which gets no updates any more and has no known flaw."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0555"
+reason = "The calendar libraries icalendar and rrule still need chrono-tz, which gets no updates any more and has no known flaw."

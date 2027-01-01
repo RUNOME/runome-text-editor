@@ -12,14 +12,15 @@ use std::{
 };
 
 use encoding_rs::{Encoding, UTF_8};
-use rtk::{Place, languages, window::Waker};
+use rtk::{Place, folders::data_folders, languages, window::Waker};
 use spellbook::Dictionary;
 use tracing::warn;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::document::Document;
 
-const SHARED_FOLDERS: [&str; 2] = ["/usr/share/hunspell", "/usr/share/myspell/dicts"];
+/// Where dictionaries are among the shared data, of which distributions use either one.
+const FOLDERS: [&str; 2] = ["hunspell", "myspell/dicts"];
 /// The dictionary to use when none fits the language of the user.
 const FALLBACK: &str = "en_US";
 pub const MOST_SUGGESTIONS: usize = 5;
@@ -60,8 +61,10 @@ fn dictionaries_in(folders: &[PathBuf]) -> Vec<Installed> {
 }
 
 pub fn installed() -> Vec<Installed> {
-    let own = env::home_dir().map(|home| home.join(".local/share/hunspell"));
-    let folders: Vec<PathBuf> = own.into_iter().chain(SHARED_FOLDERS.map(PathBuf::from)).collect();
+    let folders: Vec<PathBuf> = data_folders()
+        .iter()
+        .flat_map(|data| FOLDERS.map(|folder| data.join(folder)))
+        .collect();
     dictionaries_in(&folders)
 }
 
